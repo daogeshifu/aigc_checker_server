@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-visualize-standalone>
+<html lang="zh-CN" data-visualize-standalone>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,7 @@
 </head>
 <body>
 <iframe id="codex-visualization" sandbox="allow-scripts" referrerpolicy="no-referrer" title="检测分支 · /api/scan 详细流程节点图" data-srcdoc="&lt;!doctype html&gt;
-&lt;html lang=&quot;en&quot; data-visualize-standalone&gt;
+&lt;html lang=&quot;zh-CN&quot; data-visualize-standalone&gt;
 &lt;head&gt;
 &lt;meta charset=&quot;utf-8&quot;&gt;
 &lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
@@ -1789,16 +1789,16 @@ html&gt;body{padding:0}&lt;/style&gt;
 &lt;div id=&quot;aigc-complete-flow&quot;&gt;
   &lt;h3&gt;检测分支 · /api/scan 详细流程节点图&lt;/h3&gt;
   &lt;div class=&quot;nav nav-pills&quot; role=&quot;tablist&quot; aria-label=&quot;流程板块&quot;&gt;
-    &lt;button type=&quot;button&quot; class=&quot;nav-link active&quot; id=&quot;aigc-tab-overview&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-overview&quot; aria-selected=&quot;true&quot;&gt;完整总览&lt;/button&gt;
+    &lt;button type=&quot;button&quot; class=&quot;nav-link active&quot; id=&quot;aigc-tab-overview&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-overview&quot; aria-selected=&quot;true&quot;&gt;业务总览&lt;/button&gt;
     &lt;button type=&quot;button&quot; class=&quot;nav-link&quot; id=&quot;aigc-tab-detection&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-detection&quot; aria-selected=&quot;false&quot;&gt;检测与复核&lt;/button&gt;
     &lt;button type=&quot;button&quot; class=&quot;nav-link&quot; id=&quot;aigc-tab-rewrite&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-rewrite&quot; aria-selected=&quot;false&quot;&gt;改写与回滚&lt;/button&gt;
-    &lt;button type=&quot;button&quot; class=&quot;nav-link&quot; id=&quot;aigc-tab-output&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-output&quot; aria-selected=&quot;false&quot;&gt;输出与进度&lt;/button&gt;
+    &lt;button type=&quot;button&quot; class=&quot;nav-link&quot; id=&quot;aigc-tab-output&quot; role=&quot;tab&quot; aria-controls=&quot;aigc-panel-output&quot; aria-selected=&quot;false&quot;&gt;任务与结果&lt;/button&gt;
   &lt;/div&gt;
   &lt;div class=&quot;af-legend text-small&quot; aria-label=&quot;图例&quot;&gt;
     &lt;span&gt;&lt;b class=&quot;af-swatch af-normal&quot;&gt;&lt;/b&gt;主流程&lt;/span&gt;
-    &lt;span&gt;&lt;b class=&quot;af-swatch af-gate&quot;&gt;&lt;/b&gt;重点决策&lt;/span&gt;
+    &lt;span&gt;&lt;b class=&quot;af-swatch af-gate&quot;&gt;&lt;/b&gt;业务判断&lt;/span&gt;
     &lt;span&gt;&lt;b class=&quot;af-swatch af-fallback&quot;&gt;&lt;/b&gt;降级 / 异常&lt;/span&gt;
-    &lt;span&gt;&lt;b class=&quot;af-swatch af-result&quot;&gt;&lt;/b&gt;最终输出&lt;/span&gt;
+    &lt;span&gt;&lt;b class=&quot;af-swatch af-result&quot;&gt;&lt;/b&gt;处理结果&lt;/span&gt;
   &lt;/div&gt;
   &lt;div id=&quot;aigc-panel-overview&quot; role=&quot;tabpanel&quot; aria-labelledby=&quot;aigc-tab-overview&quot;&gt;&lt;svg class=&quot;af-diagram&quot; role=&quot;img&quot; aria-label=&quot;完整流程：请求鉴权、套餐权限、文本校验、创建任务、检测或改写、同步结果输出与进度查询&quot;&gt;&lt;/svg&gt;&lt;/div&gt;
   &lt;div id=&quot;aigc-panel-detection&quot; role=&quot;tabpanel&quot; aria-labelledby=&quot;aigc-tab-detection&quot; hidden&gt;&lt;svg class=&quot;af-diagram&quot; role=&quot;img&quot; aria-label=&quot;检测引擎：预处理与分块、并发判断及统计回退、加权聚合、独立概率测量、Azure条件复核与证据状态&quot;&gt;&lt;/svg&gt;&lt;/div&gt;
@@ -1838,86 +1838,126 @@ html&gt;body{padding:0}&lt;/style&gt;
   const node = (id,title,lines=[],kind=&#x27;normal&#x27;,tip=&#x27;&#x27;) =&gt; ({id,title,lines,kind,tip});
   const flows = {
     overview: [
-      {section:&#x27;01  接入与 API 授权&#x27;, rows:[
-        {cells:[node(&#x27;request&#x27;,&#x27;客户端发起同步 POST&#x27;,[&#x27;/api/scan 或 /api/reduce&#x27;,&#x27;Authorization: Bearer &lt;访问 Token&gt;&#x27;])]},
-        {cells:[node(&#x27;auth&#x27;,&#x27;重点 · 校验 Bearer Token&#x27;,[&#x27;匹配顺序：Pro → Free → API_TOKEN&#x27;],&#x27;gate&#x27;,&#x27;填写项目访问 Token；模型服务 API Key 由服务器保管。API_TOKEN 未配置时使用代码默认值。&#x27;),node(&#x27;unauth&#x27;,&#x27;鉴权失败 → HTTP 401&#x27;,[&#x27;缺少凭据 / Token 无效&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;request&#x27;,&#x27;auth&#x27;],[&#x27;auth&#x27;,&#x27;unauth&#x27;,&#x27;无效&#x27;]]},
-        {cells:[node(&#x27;plan&#x27;,&#x27;建立套餐与权限上下文&#x27;,[&#x27;Free：检测，默认上限 3,000 字符&#x27;,&#x27;Pro / 管理员：检测 + 改写 + 条件复核&#x27;,&#x27;默认上限 12,000 字符&#x27;],&#x27;normal&#x27;,&#x27;上限由 FREE_MAX_CHARS / PRO_MAX_CHARS 配置；任务记录无需 Token 即可查询。&#x27;)],edges:[[&#x27;auth&#x27;,&#x27;plan&#x27;,&#x27;有效&#x27;]]}
+      {section:&#x27;受理请求&#x27;, rows:[
+        {cells:[node(&#x27;request&#x27;,&#x27;提交待处理文本&#x27;,[&#x27;快速体验、接口测试页或外部 API&#x27;,&#x27;POST /api/scan 或 /api/reduce&#x27;])]},
+        {cells:[
+          node(&#x27;admit&#x27;,&#x27;校验通过？&#x27;,[&#x27;验证 Token、请求字段、套餐权限和文本长度&#x27;],&#x27;gate&#x27;,
+            &#x27;清洗后至少 50 字符。按输入去除首尾空白后的长度检查上限，Free 默认 3,000 字符，Pro 默认 12,000 字符。&#x27;),
+          node(&#x27;reject&#x27;,&#x27;拒绝本次请求&#x27;,[&#x27;400 长度不合规 · 401 凭据无效&#x27;,&#x27;403 无改写权限 · 422 字段无效&#x27;],&#x27;fallback&#x27;)
+        ],edges:[[&#x27;request&#x27;,&#x27;admit&#x27;],[&#x27;admit&#x27;,&#x27;reject&#x27;,&#x27;否&#x27;]]},
+        {cells:[
+          node(&#x27;task&#x27;,&#x27;登记本次任务&#x27;,[&#x27;成功后进入 running 状态&#x27;,&#x27;同类型任务 ID 重复返回 409&#x27;],&#x27;normal&#x27;,
+            &#x27;可传唯一 request_id，任务 ID 为 scan- 或 reduce- 加 UUID 的 32 位 hex。未传时由服务端生成。重复请求保留已有任务。&#x27;),
+          node(&#x27;poll&#x27;,&#x27;查询脱敏进度&#x27;,[&#x27;GET /api/tasks/{task_id}&#x27;,&#x27;从任务建立起即可查看阶段和执行轨迹&#x27;])
+        ],edges:[[&#x27;admit&#x27;,&#x27;task&#x27;,&#x27;是&#x27;],[&#x27;task&#x27;,&#x27;poll&#x27;,&#x27;可查&#x27;,&#x27;optional&#x27;]]}
       ]},
-      {section:&#x27;02  请求校验与任务建立&#x27;, rows:[
-        {cells:[node(&#x27;validate&#x27;,&#x27;校验文本、接口权限与请求字段&#x27;,[&#x27;清洗后 ≥ 50 字符；strip 后不超套餐上限&#x27;,&#x27;/reduce 需要 Pro 权限&#x27;],&#x27;gate&#x27;),node(&#x27;invalid&#x27;,&#x27;拒绝请求，尚未创建任务&#x27;,[&#x27;400：文本过短 / 超长&#x27;,&#x27;403：Free 调用改写&#x27;,&#x27;422：请求字段不合法&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;plan&#x27;,&#x27;validate&#x27;],[&#x27;validate&#x27;,&#x27;invalid&#x27;,&#x27;不通过&#x27;]]},
-        {cells:[node(&#x27;task&#x27;,&#x27;创建 task_id · 状态 running&#x27;,[&#x27;携带 request_id：派生固定任务 ID&#x27;,&#x27;未携带：服务端生成 ID&#x27;],&#x27;normal&#x27;,&#x27;唯一 request_id 为 UUID；task_id = scan-/reduce- + UUID 的32位hex。任务建立前可能暂时查到404。&#x27;),node(&#x27;conflict&#x27;,&#x27;request_id 已用 → HTTP 409&#x27;,[&#x27;保留已有任务&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;validate&#x27;,&#x27;task&#x27;,&#x27;通过&#x27;],[&#x27;task&#x27;,&#x27;conflict&#x27;,&#x27;重复&#x27;]]}
+      {section:&#x27;按请求选择业务&#x27;, rows:[
+        {cells:[
+          node(&#x27;scan&#x27;,&#x27;检测原文&#x27;,[&#x27;Free 或 Pro · /api/scan&#x27;,&#x27;分块评分 → 全文聚合 → 按需复核&#x27;]),
+          node(&#x27;reduce&#x27;,&#x27;改写并复检&#x27;,[&#x27;Pro · /api/reduce&#x27;,&#x27;检测原文 → 改写 → 第二次完整检测&#x27;])
+        ],edges:[[&#x27;task&#x27;,&#x27;scan&#x27;,&#x27;检测&#x27;],[&#x27;task&#x27;,&#x27;reduce&#x27;,&#x27;改写&#x27;]]},
+        {cells:[
+          node(&#x27;report&#x27;,&#x27;生成检测报告&#x27;,[&#x27;全文风险分、证据状态和分块明细&#x27;]),
+          node(&#x27;choice&#x27;,&#x27;选定交付文本&#x27;,[&#x27;有改写且复检分更低时采纳新稿&#x27;,&#x27;其余情况保留原文&#x27;],&#x27;gate&#x27;)
+        ],edges:[[&#x27;scan&#x27;,&#x27;report&#x27;],[&#x27;reduce&#x27;,&#x27;choice&#x27;]]}
       ]},
-      {section:&#x27;03  业务分流&#x27;, rows:[
-        {cells:[node(&#x27;scan&#x27;,&#x27;检测分支 · /api/scan&#x27;,[&#x27;调用完整检测引擎 run_check&#x27;,&#x27;预处理 → 分块评分 → 聚合&#x27;,&#x27;可选 PPL → 条件 Azure 复核&#x27;]),node(&#x27;reduce&#x27;,&#x27;改写分支 · /api/reduce&#x27;,[&#x27;原文完整检测 → 组合式改写&#x27;,&#x27;改写稿完整复检 → 质量评估&#x27;,&#x27;重点：未改善时回滚原文&#x27;],&#x27;gate&#x27;)],edges:[[&#x27;task&#x27;,&#x27;scan&#x27;,&#x27;scan&#x27;],[&#x27;task&#x27;,&#x27;reduce&#x27;,&#x27;reduce&#x27;]]},
-        {cells:[node(&#x27;scanresult&#x27;,&#x27;检测结果&#x27;,[&#x27;风险分、证据状态、分块与指标&#x27;,&#x27;模型 / 回退 / 复核元信息&#x27;]),node(&#x27;reduceresult&#x27;,&#x27;改写结果&#x27;,[&#x27;最终文本、rewrite、前后风险分&#x27;,&#x27;质量分、处理等级、修改记录&#x27;])],edges:[[&#x27;scan&#x27;,&#x27;scanresult&#x27;],[&#x27;reduce&#x27;,&#x27;reduceresult&#x27;]]}
-      ]},
-      {section:&#x27;04  结果输出与全程追踪&#x27;, rows:[
-        {cells:[node(&#x27;finish&#x27;,&#x27;记录脱敏摘要 · 任务 success&#x27;,[&#x27;HTTP 200 同步返回完整 JSON + task_id&#x27;],&#x27;result&#x27;,&#x27;success 表示主流程完成；模型回退、证据不足或改写回滚也可返回200。&#x27;),node(&#x27;error&#x27;,&#x27;主流程异常 · 任务 failed&#x27;,[&#x27;502：引擎结果无法解析&#x27;,&#x27;500：其他主流程异常&#x27;,&#x27;响应头 X-Task-ID&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;scanresult&#x27;,&#x27;finish&#x27;],[&#x27;reduceresult&#x27;,&#x27;finish&#x27;],[&#x27;scan&#x27;,&#x27;error&#x27;,&#x27;异常&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;],[&#x27;reduce&#x27;,&#x27;error&#x27;,&#x27;异常&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;poll&#x27;,&#x27;执行期间 / 结束后均可查询&#x27;,[&#x27;GET /api/tasks/{task_id}&#x27;,&#x27;进度、脱敏摘要、执行轨迹&#x27;,&#x27;success / failed 后停止轮询&#x27;],&#x27;result&#x27;,&#x27;POST 始终同步返回完整业务结果。轮询不返回原文、完整检测报告或改写内容；无需 Token 即可查询全部保留任务。&#x27;)],edges:[[&#x27;finish&#x27;,&#x27;poll&#x27;],[&#x27;error&#x27;,&#x27;poll&#x27;]]}
+      {section:&#x27;交付结果&#x27;, rows:[
+        {cells:[node(&#x27;finish&#x27;,&#x27;POST 同步返回业务结果&#x27;,[&#x27;写入脱敏摘要，任务状态为 success&#x27;,&#x27;200 响应携带 task_id&#x27;],&#x27;result&#x27;,
+          &#x27;证据不足、模型回退或改写回滚也可正常完成。已建档任务遇到未处理异常时标记 failed，返回 502 或 500，响应头带 X-Task-ID。&#x27;)],
+          edges:[[&#x27;report&#x27;,&#x27;finish&#x27;],[&#x27;choice&#x27;,&#x27;finish&#x27;]]}
       ]}
     ],
     detection: [
-      {section:&#x27;01  文本预处理与分块&#x27;, rows:[
-        {cells:[node(&#x27;clean&#x27;,&#x27;清洗 → 语言 / 文体识别&#x27;,[&#x27;统一换行、空白；识别 zh / en / mixed&#x27;,&#x27;计算全文句长、重复率、词汇多样性等&#x27;])]},
-        {cells:[node(&#x27;chunks&#x27;,&#x27;按自然段组合检测块&#x27;,[&#x27;目标 900 个字符，软下限 450&#x27;,&#x27;上限 1,200 个字符，超长段优先在句尾切分&#x27;],&#x27;normal&#x27;,&#x27;start/end 为清洗后文本的 Python 字符偏移。并发结果写回原顺序。&#x27;)],edges:[[&#x27;clean&#x27;,&#x27;chunks&#x27;]]}
+      {section:&#x27;准备检测文本&#x27;, rows:[
+        {cells:[node(&#x27;prepare&#x27;,&#x27;清洗文本，识别语言和文体&#x27;,[&#x27;提取全文的句长波动、重复率和词汇多样性等特征&#x27;],&#x27;normal&#x27;,
+          &#x27;/api/scan 用于原文检测。/api/reduce 的原文检测和改写后复检各复用一次本流程。&#x27;)]},
+        {cells:[node(&#x27;chunks&#x27;,&#x27;按自然段分块，并发提取每块特征&#x27;,[&#x27;目标 900 字符，软下限 450，上限 1,200&#x27;,&#x27;并发最多 10 块，结果按原文顺序汇总&#x27;],&#x27;normal&#x27;,
+          &#x27;短段可合并，超长段优先按句尾切分。并发数取块数、单篇上限和提供方请求上限的最小值。&#x27;)],edges:[[&#x27;prepare&#x27;,&#x27;chunks&#x27;]]}
       ]},
-      {section:&#x27;02  逐块并发判断与容错&#x27;, rows:[
-        {cells:[node(&#x27;features&#x27;,&#x27;逐块提取真实统计特征&#x27;,[&#x27;异步工作队列，完成一块即补位&#x27;,&#x27;默认最多 10 路，受配置与共享额度限制&#x27;],&#x27;normal&#x27;,&#x27;并发数 = min(块数, SCAN_CHUNK_CONCURRENCY, 提供方请求上限)，硬上限10。模型端仍可能自行排队。&#x27;)],edges:[[&#x27;chunks&#x27;,&#x27;features&#x27;]]},
-        {cells:[node(&#x27;skip&#x27;,&#x27;重点 · 短块 / 列表需跳过模型？&#x27;,[&#x27;按语言、句子数、字数和列表占比判断&#x27;],&#x27;gate&#x27;),node(&#x27;stats&#x27;,&#x27;统计模式&#x27;,[&#x27;规则跳过：heuristic_skip&#x27;,&#x27;模型失败：heuristic_fallback&#x27;],&#x27;fallback&#x27;,&#x27;统计模式只使用 feature_score；置信度上限0.38，不伪装为模型成功。&#x27;)],edges:[[&#x27;features&#x27;,&#x27;skip&#x27;],[&#x27;skip&#x27;,&#x27;stats&#x27;,&#x27;是&#x27;]]},
-        {cells:[node(&#x27;qwen&#x27;,&#x27;Qwen 独立判断 + 结构校验&#x27;,[&#x27;服务器 DETECTION_PROVIDER 选择&#x27;,&#x27;Ollama 或百炼；输入文本与文体&#x27;],&#x27;normal&#x27;,&#x27;请求 api_source 不能切换提供方；仅与实际提供方一致时，model 才可覆盖默认模型。Qwen不读取数值特征，避免重复锚定。&#x27;)],edges:[[&#x27;skip&#x27;,&#x27;qwen&#x27;,&#x27;否&#x27;],[&#x27;qwen&#x27;,&#x27;stats&#x27;,&#x27;失败&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;blend&#x27;,&#x27;默认 70% 模型判断 + 30% 统计&#x27;,[&#x27;风格 signals 只作解释&#x27;]),node(&#x27;statsonly&#x27;,&#x27;跳过 / 失败：100% 统计&#x27;,[&#x27;置信度上限 0.38&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;qwen&#x27;,&#x27;blend&#x27;,&#x27;有效&#x27;],[&#x27;stats&#x27;,&#x27;statsonly&#x27;,&#x27;回退&#x27;,&#x27;&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;adjust&#x27;,&#x27;分块规则修正 · 只执行一次&#x27;,[&#x27;文体修正；短文本向 50 收缩&#x27;,&#x27;单句、短文、模型分歧降低置信度&#x27;],&#x27;gate&#x27;,&#x27;学术/商业 -8，列表 -15，翻译 -6，营销 +3；短于120字符向50收缩。模型与统计差值≥35时置信度最多0.44。&#x27;)],edges:[[&#x27;blend&#x27;,&#x27;adjust&#x27;],[&#x27;statsonly&#x27;,&#x27;adjust&#x27;]]}
+      {section:&#x27;逐块评估风险&#x27;, rows:[
+        {cells:[node(&#x27;route&#x27;,&#x27;这个分块需要 Qwen 判别？&#x27;,[&#x27;权重为 0 或命中短块、列表规则时跳过&#x27;],&#x27;gate&#x27;,
+          &#x27;阈值按语言区分。默认英文至多一句且 ≤110 字符可跳过，非英文 ≤170 字符可跳过。列表文体或列表占比达到阈值也会跳过。&#x27;)],edges:[[&#x27;chunks&#x27;,&#x27;route&#x27;]]},
+        {cells:[
+          node(&#x27;judge&#x27;,&#x27;调用 Qwen 独立判别&#x27;,[&#x27;由服务端选定 Ollama 或百炼&#x27;,&#x27;有效时默认取 70% 模型分 + 30% 统计分&#x27;],&#x27;normal&#x27;,
+            &#x27;Qwen 读取文本与文体。权重可配置，模型的风格信号仅用于解释。&#x27;),
+          node(&#x27;stats&#x27;,&#x27;仅使用文本统计分&#x27;,[&#x27;规则跳过与模型失败分别记录&#x27;,&#x27;统计路径的分块置信度最高 0.38&#x27;],&#x27;fallback&#x27;,
+            &#x27;heuristic_skip 表示规则跳过，heuristic_fallback 表示调用或结果校验失败。&#x27;)
+        ],edges:[[&#x27;route&#x27;,&#x27;judge&#x27;,&#x27;调用&#x27;],[&#x27;route&#x27;,&#x27;stats&#x27;,&#x27;跳过&#x27;],[&#x27;judge&#x27;,&#x27;stats&#x27;,&#x27;失败&#x27;]]},
+        {cells:[node(&#x27;adjust&#x27;,&#x27;修正每块的分数与置信度&#x27;,[&#x27;按文体修正一次，短块分数向 50 收缩&#x27;,&#x27;模型分与统计分明显冲突时降低置信度&#x27;],&#x27;normal&#x27;,
+          &#x27;融合模型和统计时，两者相差至少 35 分会将块置信度限制到 0.44。&#x27;)],edges:[[&#x27;judge&#x27;,&#x27;adjust&#x27;,&#x27;有效&#x27;],[&#x27;stats&#x27;,&#x27;adjust&#x27;]]}
       ]},
-      {section:&#x27;03  全文聚合与独立指标&#x27;, rows:[
-        {cells:[node(&#x27;aggregate&#x27;,&#x27;按分块字符数加权聚合&#x27;,[&#x27;全文风险分 + 置信度 + 高风险块&#x27;,&#x27;大量统计回退 / 明显分歧 → 保守结论&#x27;],&#x27;normal&#x27;,&#x27;置信度 high≥0.72 / medium≥0.45；统计回退权重≥50%、存在分歧或全文&lt;120字符时保持low。高风险块阈值为65。&#x27;)],edges:[[&#x27;adjust&#x27;,&#x27;aggregate&#x27;]]},
-        {cells:[node(&#x27;ppl&#x27;,&#x27;可选 · 独立 CPU 原文概率测量&#x27;,[&#x27;对清洗后的整篇文本计算 NLL / PPL&#x27;,&#x27;disabled / measured / unavailable&#x27;],&#x27;normal&#x27;,&#x27;此步在分块聚合后执行。未开启或失败时PPL为null；失败添加warning并继续。&#x27;),node(&#x27;pplnote&#x27;,&#x27;重点 · PPL 不参与风险分&#x27;,[&#x27;used_in_risk_score = false&#x27;,&#x27;Binoculars 当前为 null&#x27;],&#x27;gate&#x27;)],edges:[[&#x27;aggregate&#x27;,&#x27;ppl&#x27;],[&#x27;ppl&#x27;,&#x27;pplnote&#x27;,&#x27;附加&#x27;,&#x27;optional&#x27;]]}
-      ]},
-      {section:&#x27;04  Pro 条件复核 · 固定 Azure&#x27;, rows:[
-        {cells:[node(&#x27;reviewgate&#x27;,&#x27;重点 · 开关开启且 Pro 有复核权限？&#x27;,[&#x27;再满足任一：低置信度 / 风险分 40–65&#x27;,&#x27;或正式文体且高风险块 ≤ 1&#x27;],&#x27;gate&#x27;),node(&#x27;noreview&#x27;,&#x27;未触发 / 提供方失败&#x27;,[&#x27;保留主检测结果&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;ppl&#x27;,&#x27;reviewgate&#x27;],[&#x27;reviewgate&#x27;,&#x27;noreview&#x27;,&#x27;否&#x27;]]},
-        {cells:[node(&#x27;azure&#x27;,&#x27;Azure 对全文与代表片段复核&#x27;,[&#x27;复核不读取主检测数值分&#x27;,&#x27;失败记录轨迹并继续返回结果&#x27;],&#x27;normal&#x27;,&#x27;正式文体包括 academic / business_doc / list_or_table。复核失败不会转OpenRouter。&#x27;)],edges:[[&#x27;reviewgate&#x27;,&#x27;azure&#x27;,&#x27;是&#x27;],[&#x27;azure&#x27;,&#x27;noreview&#x27;,&#x27;失败&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;reviewmerge&#x27;,&#x27;融合文档分 · 保留分块分数&#x27;,[&#x27;原置信度 low：60% 主分 + 40% 复核&#x27;,&#x27;其他：72% 主分 + 28% 复核&#x27;],&#x27;gate&#x27;,&#x27;review.scope=document_only；主分与复核差值≥35时仍标记证据不足。复核自报高置信度不直接提升至high。&#x27;)],edges:[[&#x27;azure&#x27;,&#x27;reviewmerge&#x27;,&#x27;有效&#x27;]]}
-      ]},
-      {section:&#x27;05  检测结果封装&#x27;, rows:[
-        {cells:[node(&#x27;assessment&#x27;,&#x27;按证据状态确定最终 label&#x27;,[&#x27;low → Insufficient Evidence&#x27;,&#x27;其余 → 按风险区间输出标签&#x27;],&#x27;gate&#x27;,&#x27;score_label始终保留分数区间标签：≥70 AI Generated，≥40 Mixed，其余Human Written。risk_score未校准，不是来源概率。&#x27;)],edges:[[&#x27;reviewmerge&#x27;,&#x27;assessment&#x27;],[&#x27;noreview&#x27;,&#x27;assessment&#x27;,&#x27;&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;detectout&#x27;,&#x27;返回 run_check 完整结果&#x27;,[&#x27;风险分 / 置信度 / 证据状态 / warnings&#x27;,&#x27;chunks / segments / metrics / probability&#x27;,&#x27;review / engine / plan&#x27;],&#x27;result&#x27;,&#x27;/scan直接输出；/reduce在原文检测、改写后复检时各复用一次完整引擎。&#x27;)],edges:[[&#x27;assessment&#x27;,&#x27;detectout&#x27;]]}
+      {section:&#x27;汇总全文并决定是否复核&#x27;, rows:[
+        {cells:[node(&#x27;aggregate&#x27;,&#x27;按非空白字符数加权聚合&#x27;,[&#x27;得到全文风险分、置信度和高风险块&#x27;],&#x27;normal&#x27;,
+          &#x27;分块分数 ≥65 为高风险块。统计路径覆盖至少一半字符、出现判别分歧或全文不足 120 个非空白字符时，主检置信度为低。&#x27;)],edges:[[&#x27;adjust&#x27;,&#x27;aggregate&#x27;]]},
+        {cells:[node(&#x27;ppl&#x27;,&#x27;可选测量全文困惑度&#x27;,[&#x27;CPU 服务测量原文 NLL、PPL，仅作独立指标&#x27;,&#x27;测量失败记入告警，继续处理&#x27;],&#x27;normal&#x27;,
+          &#x27;probability.status 区分 disabled、measured、unavailable。只有 measured 返回实测值。&#x27;)],edges:[[&#x27;aggregate&#x27;,&#x27;ppl&#x27;]]},
+        {cells:[node(&#x27;reviewgate&#x27;,&#x27;本次检测需要 Azure 复核？&#x27;,[&#x27;Pro 可复核且开关开启，还须满足任一条件&#x27;,&#x27;置信度低，或全文风险分在 40–65 之间&#x27;,&#x27;学术、商务、列表或表格文体且高风险块至多一个&#x27;],&#x27;gate&#x27;,
+          &#x27;40 和 65 均包含在边界区间。此处的高风险块指分块分数 ≥65 的块。&#x27;)],edges:[[&#x27;ppl&#x27;,&#x27;reviewgate&#x27;]]},
+        {cells:[
+          node(&#x27;review&#x27;,&#x27;Azure 独立复核&#x27;,[&#x27;读取全文与代表块，只融合文档结论&#x27;,&#x27;低置信度时复核分占 40%，其余占 28%&#x27;],&#x27;normal&#x27;,
+            &#x27;分块分数沿用主检。全文不足 120 个非空白字符或主检与复核差值 ≥35 时，最终置信度仍为 low。&#x27;),
+          node(&#x27;primary&#x27;,&#x27;沿用主检测结论&#x27;,[&#x27;条件未满足或 Azure 调用失败&#x27;,&#x27;review.used = false&#x27;])
+        ],edges:[[&#x27;reviewgate&#x27;,&#x27;review&#x27;,&#x27;触发&#x27;],[&#x27;reviewgate&#x27;,&#x27;primary&#x27;,&#x27;跳过&#x27;],[&#x27;review&#x27;,&#x27;primary&#x27;,&#x27;失败&#x27;]]},
+        {cells:[node(&#x27;assessment&#x27;,&#x27;输出本轮检测结果&#x27;,[&#x27;置信度低 → 证据不足，其余按风险区间给出标签&#x27;,&#x27;报告含 0–100 风险分、置信度、分块和复核记录&#x27;],&#x27;result&#x27;,
+          &#x27;risk_score 是未校准的 AI 风格风险分，ai_probability 是它的历史字符串字段。score_label 对应分数区间，label 在证据不足时显示 Insufficient Evidence。&#x27;)],
+          edges:[[&#x27;review&#x27;,&#x27;assessment&#x27;,&#x27;有效&#x27;],[&#x27;primary&#x27;,&#x27;assessment&#x27;]]}
       ]}
     ],
     rewrite: [
-      {section:&#x27;01  原文完整检测&#x27;, rows:[
-        {cells:[node(&#x27;original&#x27;,&#x27;run_check · original_scan&#x27;,[&#x27;获取原文风险分与高风险片段&#x27;,&#x27;本轮可含 PPL 测量与 Azure 条件复核&#x27;])]}
+      {section:&#x27;检测原文并生成语义稿&#x27;, rows:[
+        {cells:[node(&#x27;original&#x27;,&#x27;完整检测原文&#x27;,[&#x27;记录基准风险分、文体和优先改写片段&#x27;],&#x27;normal&#x27;,
+          &#x27;原文检测阶段为 original_scan。选取最多 8 个分数 ≥40 的片段，按风险从高到低提供给语义改写。&#x27;)]},
+        {cells:[
+          node(&#x27;semantic&#x27;,&#x27;Azure 语义改写&#x27;,[&#x27;根据原文检测结果生成草稿&#x27;]),
+          node(&#x27;retry&#x27;,&#x27;OpenRouter 再试一次&#x27;,[&#x27;仅在 Azure 调用或解析异常时进入&#x27;],&#x27;fallback&#x27;)
+        ],edges:[[&#x27;original&#x27;,&#x27;semantic&#x27;],[&#x27;semantic&#x27;,&#x27;retry&#x27;,&#x27;异常&#x27;]]},
+        {cells:[node(&#x27;draft&#x27;,&#x27;语义步骤产生了有变化的草稿？&#x27;,[&#x27;清洗后与原文比较，正常返回原文也走无改写分支&#x27;],&#x27;gate&#x27;)],
+          edges:[[&#x27;semantic&#x27;,&#x27;draft&#x27;,&#x27;返回&#x27;],[&#x27;retry&#x27;,&#x27;draft&#x27;]]}
       ]},
-      {section:&#x27;02  组合式改写与逐级兜底&#x27;, rows:[
-        {cells:[node(&#x27;semantic&#x27;,&#x27;Step 1 · Azure 深度语义改写&#x27;,[&#x27;使用原文检测结果制定改写目标&#x27;]),node(&#x27;openrouter&#x27;,&#x27;OpenRouter 语义改写兜底&#x27;,[&#x27;仅 Azure 异常时进入&#x27;],&#x27;fallback&#x27;,&#x27;Azure返回有效但未发生文本变化时，直接进入未改写路径，不再尝试OpenRouter。&#x27;)],edges:[[&#x27;original&#x27;,&#x27;semantic&#x27;],[&#x27;semantic&#x27;,&#x27;openrouter&#x27;,&#x27;异常&#x27;]]},
-        {cells:[node(&#x27;applied&#x27;,&#x27;重点 · 语义步骤产生有效改写？&#x27;,[&#x27;校验结构、清洗文本、确认文本有变化&#x27;],&#x27;gate&#x27;),node(&#x27;unchanged&#x27;,&#x27;无有效改写 / 全部失败&#x27;,[&#x27;保留原文；rewrite=false&#x27;,&#x27;跳过表达扰动与规则调整&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;semantic&#x27;,&#x27;applied&#x27;,&#x27;有效返回&#x27;],[&#x27;openrouter&#x27;,&#x27;applied&#x27;,&#x27;有效返回&#x27;],[&#x27;applied&#x27;,&#x27;unchanged&#x27;,&#x27;否&#x27;],[&#x27;openrouter&#x27;,&#x27;unchanged&#x27;,&#x27;仍失败&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;perturb&#x27;,&#x27;Step 2 · Qwen 表达扰动&#x27;,[&#x27;跟随服务器 Ollama / 百炼提供方&#x27;,&#x27;失败 / 无变化 → 保留当前稿继续&#x27;])],edges:[[&#x27;applied&#x27;,&#x27;perturb&#x27;,&#x27;是&#x27;]]},
-        {cells:[node(&#x27;rules&#x27;,&#x27;Step 3 · 本地确定性规则调整&#x27;,[&#x27;合并过齐列表、补回原文细节锚点&#x27;,&#x27;无调整 → 保留当前稿继续&#x27;])],edges:[[&#x27;perturb&#x27;,&#x27;rules&#x27;]]}
+      {section:&#x27;选定复检输入&#x27;, rows:[
+        {cells:[
+          node(&#x27;revise&#x27;,&#x27;调整候选稿&#x27;,[&#x27;先用 Qwen 调整表达，失败时沿用语义稿&#x27;,&#x27;再用本地规则整理列表、补回原文细节&#x27;],&#x27;normal&#x27;,
+            &#x27;Qwen 使用与分块判别相同的服务端提供方。规则未产生调整时沿用当前稿。&#x27;),
+          node(&#x27;unchanged&#x27;,&#x27;使用原文&#x27;,[&#x27;语义稿无变化或语义改写全部失败&#x27;,&#x27;跳过表达调整和本地规则&#x27;],&#x27;fallback&#x27;)
+        ],edges:[[&#x27;draft&#x27;,&#x27;revise&#x27;,&#x27;是&#x27;],[&#x27;draft&#x27;,&#x27;unchanged&#x27;,&#x27;否&#x27;]]},
+        {cells:[node(&#x27;rescan&#x27;,&#x27;第二次完整检测并评估质量&#x27;,[&#x27;同一任务下复检选定文本，取得复检分&#x27;,&#x27;两轮检测各自按条件测量 PPL、调用 Azure 复核&#x27;],&#x27;normal&#x27;,
+          &#x27;复检阶段为 reduced_scan。有改写时质量分取 60% 内容保留分加 40% 风险改善分。&#x27;)],
+          edges:[[&#x27;revise&#x27;,&#x27;rescan&#x27;],[&#x27;unchanged&#x27;,&#x27;rescan&#x27;]]}
       ]},
-      {section:&#x27;03  完整复检与质量评估&#x27;, rows:[
-        {cells:[node(&#x27;rescan&#x27;,&#x27;run_check · reduced_scan&#x27;,[&#x27;清洗候选稿；空值回退原文&#x27;,&#x27;无有效改写时，原文仍会再检测一次&#x27;,&#x27;本轮同样可含 PPL 与 Azure 条件复核&#x27;],&#x27;gate&#x27;)],edges:[[&#x27;rules&#x27;,&#x27;rescan&#x27;],[&#x27;unchanged&#x27;,&#x27;rescan&#x27;,&#x27;&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]},
-        {cells:[node(&#x27;quality&#x27;,&#x27;计算改写质量分&#x27;,[&#x27;成功改写：60% 内容保留 + 40% 风险下降&#x27;,&#x27;未改写：质量分 55，处理等级 light&#x27;],&#x27;normal&#x27;,&#x27;内容保留由词汇重叠与长度比估算；质量分不是事实准确率。changes最多8条；model是light/moderate/deep处理等级。&#x27;)],edges:[[&#x27;rescan&#x27;,&#x27;quality&#x27;]]}
-      ]},
-      {section:&#x27;04  风险下降验证与回滚保护&#x27;, rows:[
-        {cells:[node(&#x27;successgate&#x27;,&#x27;rewrite 标记为 true？&#x27;,[],&#x27;gate&#x27;),node(&#x27;fallbackout&#x27;,&#x27;未改写 · 输出原文&#x27;,[&#x27;rewrite=false；quality_score=55&#x27;,&#x27;model=light；changes=[]&#x27;],&#x27;result&#x27;)],edges:[[&#x27;quality&#x27;,&#x27;successgate&#x27;],[&#x27;successgate&#x27;,&#x27;fallbackout&#x27;,&#x27;否&#x27;]]},
-        {cells:[node(&#x27;improved&#x27;,&#x27;重点 · 复检风险分 &lt; 原文风险分？&#x27;,[],&#x27;gate&#x27;),node(&#x27;rollback&#x27;,&#x27;未下降 → 回滚原文&#x27;,[&#x27;after=before；rewrite=false&#x27;,&#x27;质量分 55；light；清空 changes&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;successgate&#x27;,&#x27;improved&#x27;,&#x27;是&#x27;],[&#x27;improved&#x27;,&#x27;rollback&#x27;,&#x27;否&#x27;]]},
-        {cells:[node(&#x27;keep&#x27;,&#x27;保留改写稿&#x27;,[&#x27;rewrite=true；返回下降后的风险分&#x27;,&#x27;三步均应用为 deep；否则 moderate&#x27;],&#x27;result&#x27;)],edges:[[&#x27;improved&#x27;,&#x27;keep&#x27;,&#x27;是&#x27;]]},
-        {cells:[node(&#x27;reduceout&#x27;,&#x27;返回改写摘要 + 最终保留文本&#x27;,[&#x27;reduced / rewrite / 前后风险分&#x27;,&#x27;前后证据状态 / quality_score&#x27;,&#x27;model / changes / task_id&#x27;],&#x27;result&#x27;,&#x27;不返回两次检测的完整chunks、metrics或probability；过程信息通过任务轨迹查询。&#x27;)],edges:[[&#x27;keep&#x27;,&#x27;reduceout&#x27;],[&#x27;rollback&#x27;,&#x27;reduceout&#x27;,&#x27;&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;],[&#x27;fallbackout&#x27;,&#x27;reduceout&#x27;,&#x27;&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]}
+      {section:&#x27;比较前后风险并交付&#x27;, rows:[
+        {cells:[node(&#x27;improved&#x27;,&#x27;有改写且复检分严格低于基准分？&#x27;,[],&#x27;gate&#x27;)],edges:[[&#x27;rescan&#x27;,&#x27;improved&#x27;]]},
+        {cells:[
+          node(&#x27;keep&#x27;,&#x27;交付改写稿&#x27;,[&#x27;rewrite = true&#x27;,&#x27;返回前后风险分、质量分及修改记录&#x27;],&#x27;result&#x27;,
+            &#x27;三个改写步骤均生效为 deep，其他被采纳的改写为 moderate。&#x27;),
+          node(&#x27;retain&#x27;,&#x27;交付清洗后的原文&#x27;,[&#x27;rewrite = false&#x27;,&#x27;无改写沿用复检分，有改写但未降分则回滚&#x27;],&#x27;result&#x27;,
+            &#x27;回滚时将后分恢复为基准分，质量分设为 55，处理等级 light，清空修改记录。语义改写无效也返回原文，此时后分来自原文的第二次检测。&#x27;)
+        ],edges:[[&#x27;improved&#x27;,&#x27;keep&#x27;,&#x27;是&#x27;],[&#x27;improved&#x27;,&#x27;retain&#x27;,&#x27;否&#x27;]]}
       ]}
     ],
     output: [
-      {section:&#x27;01  发起请求与定位任务&#x27;, rows:[
-        {cells:[node(&#x27;uuid&#x27;,&#x27;客户端生成唯一 request_id（可选）&#x27;,[&#x27;UUID → 预先派生 scan-/reduce- + hex&#x27;,&#x27;未提供时，task_id 随 POST 结果返回&#x27;])]},
-        {cells:[node(&#x27;post&#x27;,&#x27;POST /api/scan 或 /api/reduce&#x27;,[&#x27;完成鉴权和校验后创建任务&#x27;,&#x27;请求保持等待，业务同步执行&#x27;],&#x27;gate&#x27;),node(&#x27;preerrors&#x27;,&#x27;任务创建前拒绝&#x27;,[&#x27;401 / 400 / 403 / 422 / 409&#x27;,&#x27;重复 request_id 不覆盖旧任务&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;uuid&#x27;,&#x27;post&#x27;],[&#x27;post&#x27;,&#x27;preerrors&#x27;,&#x27;拒绝&#x27;]]}
+      {section:&#x27;受理后即可跟踪&#x27;, rows:[
+        {cells:[node(&#x27;id&#x27;,&#x27;登记 task_id，初始状态 running&#x27;,[&#x27;客户端可用请求类型和自带的唯一 UUID 预知任务 ID&#x27;],&#x27;normal&#x27;,
+          &#x27;未传 request_id 时由服务器生成。详情在任务尚未建立或过期时返回 404。&#x27;)]},
+        {cells:[
+          node(&#x27;run&#x27;,&#x27;同步 POST 执行业务&#x27;,[&#x27;执行检测或改写，逐步记录脱敏事件&#x27;]),
+          node(&#x27;read&#x27;,&#x27;按需查询任务列表或详情&#x27;,[&#x27;GET /api/tasks 或 /api/tasks/{task_id}&#x27;,&#x27;无需 Token，默认保留最近 200 条&#x27;],&#x27;normal&#x27;,
+            &#x27;详情提供阶段、进度、提示、当前轮次的分块计数和事件轨迹。改写复检重新计数，整体进度单调不减。&#x27;)
+        ],edges:[[&#x27;id&#x27;,&#x27;run&#x27;],[&#x27;run&#x27;,&#x27;read&#x27;,&#x27;可查&#x27;,&#x27;optional&#x27;]]}
       ]},
-      {section:&#x27;02  业务执行与进度观察&#x27;, rows:[
-        {cells:[node(&#x27;execute&#x27;,&#x27;服务端执行检测 / 改写&#x27;,[&#x27;写入脱敏事件、阶段与分块完成数&#x27;,&#x27;任务 running，整体进度单调不减&#x27;]),node(&#x27;get&#x27;,&#x27;客户端 GET /api/tasks/{task_id}&#x27;,[&#x27;无需访问 Token&#x27;,&#x27;查询当前进度与脱敏执行轨迹&#x27;],&#x27;normal&#x27;,&#x27;无需 Token 即可查询。不存在或过期返回404；任务建立前也可能短暂404。&#x27;)],edges:[[&#x27;post&#x27;,&#x27;execute&#x27;],[&#x27;execute&#x27;,&#x27;get&#x27;,&#x27;轮询&#x27;,&#x27;optional&#x27;]]},
-        {cells:[node(&#x27;terminal&#x27;,&#x27;主流程完成 / 异常&#x27;,[&#x27;success：进度 100&#x27;,&#x27;failed：保留失败前进度&#x27;]),node(&#x27;progress&#x27;,&#x27;轮询返回 result 与 events&#x27;,[&#x27;stage / progress / message&#x27;,&#x27;当前轮次 completed_chunks / total_chunks&#x27;,&#x27;running 继续；success / failed 停止&#x27;],&#x27;normal&#x27;,&#x27;进度为真实阶段/分块的估算，不是耗时百分比；运行中最多99。改写复检时当前分块计数重置，整体进度不回退。&#x27;)],edges:[[&#x27;execute&#x27;,&#x27;terminal&#x27;],[&#x27;get&#x27;,&#x27;progress&#x27;]]}
+      {section:&#x27;写入终态并返回响应&#x27;, rows:[
+        {cells:[node(&#x27;terminal&#x27;,&#x27;主流程能否正常完成？&#x27;,[],&#x27;gate&#x27;)],edges:[[&#x27;run&#x27;,&#x27;terminal&#x27;]]},
+        {cells:[
+          node(&#x27;success&#x27;,&#x27;任务成功 · success&#x27;,[&#x27;进度 100，POST 返回 200&#x27;,&#x27;响应体携带业务结果和 task_id&#x27;],&#x27;result&#x27;,
+            &#x27;统计回退、证据不足、改写回滚均可正常完成。&#x27;),
+          node(&#x27;failed&#x27;,&#x27;任务失败 · failed&#x27;,[&#x27;502 引擎解析失败，500 其他异常&#x27;,&#x27;响应头 X-Task-ID 可定位轨迹&#x27;],&#x27;fallback&#x27;,
+            &#x27;失败时保留最后一次进度。轮询在 success 或 failed 时停止。&#x27;)
+        ],edges:[[&#x27;terminal&#x27;,&#x27;success&#x27;,&#x27;是&#x27;],[&#x27;terminal&#x27;,&#x27;failed&#x27;,&#x27;否&#x27;]]}
       ]},
-      {section:&#x27;03  同步 POST 返回完整业务结果&#x27;, rows:[
-        {cells:[node(&#x27;http200&#x27;,&#x27;HTTP 200 · 完整业务 JSON + task_id&#x27;,[&#x27;模型回退、证据不足、改写回滚&#x27;,&#x27;均可能是正常完成&#x27;],&#x27;result&#x27;),node(&#x27;httpfail&#x27;,&#x27;HTTP 502 / 500 · 错误 detail&#x27;,[&#x27;任务 failed；响应头 X-Task-ID&#x27;,&#x27;可继续查询脱敏排障轨迹&#x27;],&#x27;fallback&#x27;)],edges:[[&#x27;terminal&#x27;,&#x27;http200&#x27;,&#x27;完成&#x27;],[&#x27;terminal&#x27;,&#x27;httpfail&#x27;,&#x27;异常&#x27;]]},
-        {cells:[node(&#x27;scanjson&#x27;,&#x27;/scan 输出&#x27;,[&#x27;risk_score / ai_probability&#x27;,&#x27;label / score_label / assessment_status&#x27;,&#x27;confidence / chunks / segments&#x27;,&#x27;metrics / probability / review / engine&#x27;],&#x27;result&#x27;),node(&#x27;reducejson&#x27;,&#x27;/reduce 输出&#x27;,[&#x27;reduced / rewrite&#x27;,&#x27;ai_probability / ai_reduced_probability&#x27;,&#x27;quality_score / model / changes&#x27;,&#x27;detection_status_before / after&#x27;],&#x27;result&#x27;)],edges:[[&#x27;http200&#x27;,&#x27;scanjson&#x27;,&#x27;检测&#x27;],[&#x27;http200&#x27;,&#x27;reducejson&#x27;,&#x27;改写&#x27;]]}
-      ]},
-      {section:&#x27;04  结果解读与查询边界&#x27;, rows:[
-        {cells:[node(&#x27;semantics&#x27;,&#x27;重点 · 分数与状态口径&#x27;,[&#x27;risk_score：未校准的 AI 风格风险分&#x27;,&#x27;ai_probability：同一分数的历史字符串字段&#x27;,&#x27;low 置信度：证据不足&#x27;,&#x27;PPL 独立实测；当前不参与风险评分&#x27;],&#x27;gate&#x27;),node(&#x27;privacy&#x27;,&#x27;任务查询仅保留脱敏信息&#x27;,[&#x27;阶段、分块数、模型调用、分数与耗时&#x27;,&#x27;无原文 / 改写文本 / 完整检测报告&#x27;,&#x27;GET /api/tasks 可筛选和分页&#x27;],&#x27;normal&#x27;,&#x27;summary.percentages为启发式展示权重，不代表内容比例；segments/sentences的实际粒度均为分块。原文与改写文本仅在同步POST业务响应中返回。&#x27;)],edges:[[&#x27;scanjson&#x27;,&#x27;semantics&#x27;],[&#x27;reducejson&#x27;,&#x27;semantics&#x27;],[&#x27;progress&#x27;,&#x27;privacy&#x27;,&#x27;&#x27;,&#x27;optional&#x27;,&#x27;rail&#x27;]]}
+      {section:&#x27;读取业务结果&#x27;, rows:[
+        {cells:[
+          node(&#x27;scanout&#x27;,&#x27;检测报告&#x27;,[&#x27;先看证据状态和置信度，再读风险分&#x27;,&#x27;分块明细可定位风险较高的文本&#x27;],&#x27;result&#x27;),
+          node(&#x27;reduceout&#x27;,&#x27;改写结果&#x27;,[&#x27;用 rewrite 判断交付原文还是改写稿&#x27;,&#x27;reduced 为交付文本，同时返回前后风险分&#x27;],&#x27;result&#x27;)
+        ],edges:[[&#x27;success&#x27;,&#x27;scanout&#x27;,&#x27;检测&#x27;],[&#x27;success&#x27;,&#x27;reduceout&#x27;,&#x27;改写&#x27;]]}
       ]}
     ]
   };
@@ -1947,7 +1987,11 @@ html&gt;body{padding:0}&lt;/style&gt;
     svg.replaceChildren();
     const base=parseFloat(getComputedStyle(root).getPropertyValue(&#x27;--font-size-base&#x27;))||14;
     const font=base,small=Math.max(11,base-2),line=font*1.5,subline=small*1.6;
-    const narrow=width&lt;590,margin=narrow?14:20,gap=narrow?0:48;
+    // Keep alternatives side by side so a rejection never looks like the next step.
+    const compact = width &lt; 590;
+    const margin = compact ? 6 : 20;
+    const gap = compact ? 36 : 48;
+    const textInset = compact ? 16 : 34;
     const full=width-margin*2,col=(full-gap)/2;
     const registry=new Map(),links=[],sections=[],nodes=[];
     let y=14;
@@ -1956,26 +2000,17 @@ html&gt;body{padding:0}&lt;/style&gt;
       sections.push({title:section.section,y});y+=35;
       section.rows.forEach(row=&gt;{
         if(row.edges)links.push(...row.edges);
-        if(narrow){
-          row.cells.forEach((n,ni)=&gt;{
-            const mainLines=wrap(n.title,full-34,font,500);
-            const subLines=n.lines.flatMap(t=&gt;wrap(t,full-34,small));
-            const h=24+mainLines.length*line+subLines.length*subline+(subLines.length?5:0);
-            const item={...n,x:margin,y,w:full,h,mainLines,subLines};
-            registry.set(n.id,item);nodes.push(item);y+=h+(ni&lt;row.cells.length-1?40:0);
-          });y+=38;
-        }else{
-          const entries=row.cells.map((n,i)=&gt;{
-            const w=row.cells.length===1?Math.min(full,470):col;
-            const x=row.cells.length===1?(width-w)/2:margin+i*(col+gap);
-            const mainLines=wrap(n.title,w-34,font,500);
-            const subLines=n.lines.flatMap(t=&gt;wrap(t,w-34,small));
-            const h=24+mainLines.length*line+subLines.length*subline+(subLines.length?5:0);
-            return {...n,x,y,w,h,mainLines,subLines};
-          });
-          entries.forEach(n=&gt;{registry.set(n.id,n);nodes.push(n);});
-          y+=Math.max(...entries.map(n=&gt;n.h))+40;
-        }
+        const entries = row.cells.map((n, i) =&gt; {
+          const single = row.cells.length === 1;
+          const w = single ? Math.min(full, 470) : col;
+          const x = single ? (width - w) / 2 : margin + i * (col + gap);
+          const mainLines = wrap(n.title, w - textInset, font, 500);
+          const subLines = n.lines.flatMap(t =&gt; wrap(t, w - textInset, small));
+          const h = 24 + mainLines.length * line + subLines.length * subline + (subLines.length ? 5 : 0);
+          return {...n, x, y, w, h, mainLines, subLines};
+        });
+        entries.forEach(n =&gt; { registry.set(n.id, n); nodes.push(n); });
+        y += Math.max(...entries.map(n =&gt; n.h)) + 40;
       });
     });
     const height=y-20;svg.setAttribute(&#x27;viewBox&#x27;,`0 0 ${width} ${height}`);svg.setAttribute(&#x27;height&#x27;,height);
@@ -1984,23 +2019,13 @@ html&gt;body{padding:0}&lt;/style&gt;
     marker.append(el(&#x27;path&#x27;,{d:&#x27;M 1 1 L 7 4 L 1 7&#x27;,fill:&#x27;none&#x27;,stroke:&#x27;var(--muted-foreground)&#x27;,&#x27;stroke-width&#x27;:1.2}));defs.append(marker);svg.append(defs);
     const edgeLayer=el(&#x27;g&#x27;,{&#x27;aria-hidden&#x27;:&#x27;true&#x27;});svg.append(edgeLayer);
     const labelLayer=el(&#x27;g&#x27;,{&#x27;aria-hidden&#x27;:&#x27;true&#x27;}),drawnLabels=new Set();
-    links.forEach(([from,to,label=&#x27;&#x27;,style=&#x27;&#x27;,route=&#x27;&#x27;])=&gt;{
+    links.forEach(([from,to,label=&#x27;&#x27;,style=&#x27;&#x27;])=&gt;{
       const a=registry.get(from),b=registry.get(to);if(!a||!b)return;
       let d,lx,ly,anchor=&#x27;middle&#x27;;
-      const sideBySide=!narrow&amp;&amp;Math.abs(a.y-b.y)&lt;3;
-      const backwards=b.y&lt;a.y;
-      const mobileSkip=narrow&amp;&amp;nodes.some(n=&gt;n.id!==a.id&amp;&amp;n.id!==b.id&amp;&amp;n.y&gt;a.y&amp;&amp;n.y&lt;b.y);
-      const rail=route===&#x27;rail&#x27;||backwards||mobileSkip;
+      const sideBySide = a.y === b.y;
       if(sideBySide){
         const left=a.x&lt;b.x,start=left?a.x+a.w:a.x,end=left?b.x:b.x+b.w;
         const yy=Math.min(a.y+a.h/2,b.y+b.h/2);d=`M ${start} ${yy} H ${end}`;lx=(start+end)/2;ly=yy-8;
-      }else if(rail){
-        const right=a.x+a.w/2&gt;=width/2;
-        const railX=right?width-(narrow?3:6):(narrow?3:6);
-        const ax=right?a.x+a.w:a.x,bx=b.x+b.w/2;
-        const ay=a.y+a.h*.67,by=b.y-14;
-        d=`M ${ax} ${ay} H ${railX} V ${by} H ${bx} V ${b.y}`;
-        lx=right?railX-7:railX+7;ly=a.y+a.h+18;anchor=right?&#x27;end&#x27;:&#x27;start&#x27;;
       }else{
         const ax=a.x+a.w/2,bx=b.x+b.w/2,ay=a.y+a.h,by=b.y,mid=(ay+by)/2;
         d=`M ${ax} ${ay} V ${mid} H ${bx} V ${by}`;lx=Math.abs(ax-bx)&lt;20?ax+8:(ax+bx)/2;ly=mid-6;anchor=Math.abs(ax-bx)&lt;20?&#x27;start&#x27;:&#x27;middle&#x27;;
@@ -2039,8 +2064,7 @@ html&gt;body{padding:0}&lt;/style&gt;
     if(width&gt;0)views.forEach(key=&gt;draw(key,width));
   }
   function activate(key,save=false){
-    key=&quot;detection&quot;;
-    if(!views.includes(key))key=&#x27;overview&#x27;;
+    key=&#x27;detection&#x27;;
     views.forEach(v=&gt;{
       const active=v===key;
       const button=root.querySelector(&#x27;#aigc-tab-&#x27;+v);

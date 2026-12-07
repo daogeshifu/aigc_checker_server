@@ -25,6 +25,7 @@ def create_app(scorer_factory=None) -> FastAPI:
             context_tokens=int(os.getenv("SCORER_CONTEXT_TOKENS", "1024")),
             stride_tokens=int(os.getenv("SCORER_STRIDE_TOKENS", "512")),
             max_tokens=int(os.getenv("SCORER_MAX_TOKENS", "16000")),
+            performer_path=os.getenv("SCORER_PERFORMER_MODEL_PATH", "").strip() or None,
         )
         try:
             yield
@@ -32,6 +33,9 @@ def create_app(scorer_factory=None) -> FastAPI:
             close = getattr(app.state.scorer.model, "close", None)
             if close:
                 close()
+            performer_close = getattr(getattr(app.state.scorer, "performer_model", None), "close", None)
+            if performer_close:
+                performer_close()
 
     app = FastAPI(title="Original-text CPU scorer", lifespan=lifespan)
     gate = threading.Lock()
@@ -39,8 +43,14 @@ def create_app(scorer_factory=None) -> FastAPI:
     @app.get("/health")
     def health():
         scorer = app.state.scorer
-        return {"status": "ok", "model": scorer.model_name,
-                "model_sha256": scorer.model_sha256, "runtime": scorer.runtime}
+        return {
+            "status": "ok",
+            "model": scorer.model_name,
+            "model_sha256": scorer.model_sha256,
+            "runtime": scorer.runtime,
+            "binoculars_enabled": scorer.performer_model is not None,
+            "performer_model": scorer.performer_model_name,
+        }
 
     @app.post("/score")
     def score(request: ScoreRequest):

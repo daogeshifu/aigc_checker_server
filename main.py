@@ -9,28 +9,40 @@ load_dotenv()  # 必须在其他业务模块 import 前执行
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
 
-from api.detect import router as detect_router, api_description
-from services.checker import API_SOURCE, AZURE_DEFAULT_MODEL, ENGINE_VERSION, OLLAMA_DEFAULT_MODEL, OPENROUTER_DEFAULT_MODEL, close_azure_client
-
-
-from services.model_client import DETECTION_PROVIDER, default_model, start_model_client, close_model_client
+from api.detect import api_description, cancel_background_jobs, router as detect_router
 from services.bailian_client import BAILIAN_MODEL
+from services.checker import (
+    API_SOURCE,
+    AZURE_DEFAULT_MODEL,
+    ENGINE_VERSION,
+    OLLAMA_DEFAULT_MODEL,
+    OPENROUTER_DEFAULT_MODEL,
+    close_remote_clients,
+)
+from services.model_client import DETECTION_PROVIDER, close_model_client, default_model, start_model_client
+from services.probability_client import close_probability_client, start_probability_client
+from services.task_log import close_task_log
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await start_model_client()
+    await start_probability_client()
     try:
         yield
     finally:
+        await cancel_background_jobs()
         await close_model_client()
-        await close_azure_client()
+        await close_probability_client()
+        await close_remote_clients()
+        close_task_log()
 
 
 app = FastAPI(title="AIGC Checker Engine", version=ENGINE_VERSION, description=api_description(), lifespan=lifespan,
-              openapi_tags=[{"name": "检测", "description": "文本风险分、原文实测指标与 Azure 条件复核。"},
-                            {"name": "改写", "description": "Pro 改写、前后复检与回滚保护。"},
-                            {"name": "任务日志", "description": "无需 Token 查询全部保留任务的脱敏记录与执行进度。"}])
+              openapi_tags=[{"name": "检测", "description": "文本风险分、原文实测指标、可选校准与 Azure 条件复核。"},
+                            {"name": "改写", "description": "Pro 改写（支持长文本分块改写）、前后复检与回滚保护。"},
+                            {"name": "异步作业", "description": "非阻塞提交检测/改写作业并获取完整结果，避免长请求网关超时。"},
+                            {"name": "任务日志", "description": "查询保留任务的脱敏记录与执行进度（支持 TASKS_REQUIRE_AUTH 按需鉴权）。"}])
 app.include_router(detect_router, prefix="/api")
 
 _DEMO_PAGE = Path(__file__).with_name("web") / "demo.html"
@@ -41,6 +53,19 @@ _TOKEN_SCRIPT = Path(__file__).with_name("web") / "daily-token.js"
 _EXECUTION_SCRIPT = Path(__file__).with_name("web") / "execution-log.js"
 _HISTORY_SCRIPT = Path(__file__).with_name("web") / "task-history.js"
 
+_ASSET_CACHE: dict[Path, tuple[int, str]] = {}
+
+
+def _read_asset_cached(path: Path) -> str:
+    """按文件 mtime 缓存前端模板与脚本，减少磁盘重复读取且支持开发期热更新。"""
+    mtime = path.stat().st_mtime_ns
+    cached = _ASSET_CACHE.get(path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    content = path.read_text(encoding="utf-8")
+    _ASSET_CACHE[path] = (mtime, content)
+    return content
+
 
 @app.get("/health", include_in_schema=False)
 async def health():
@@ -50,12 +75,12 @@ async def health():
 
 def _render_demo_page(initial_view: str = "demo") -> str:
     """加载前端页面并注入非敏感运行配置；绝不把真实 Token 写进 HTML。"""
-    html = _DEMO_PAGE.read_text(encoding="utf-8")
+    html = _read_asset_cached(_DEMO_PAGE)
     active_model = default_model()
     replacements = {
-        "__DAILY_TOKEN_SCRIPT__": _TOKEN_SCRIPT.read_text(encoding="utf-8"),
-        "__EXECUTION_LOG_SCRIPT__": _EXECUTION_SCRIPT.read_text(encoding="utf-8"),
-        "__TASK_HISTORY_SCRIPT__": _HISTORY_SCRIPT.read_text(encoding="utf-8"),
+        "__DAILY_TOKEN_SCRIPT__": _read_asset_cached(_TOKEN_SCRIPT),
+        "__EXECUTION_LOG_SCRIPT__": _read_asset_cached(_EXECUTION_SCRIPT),
+        "__TASK_HISTORY_SCRIPT__": _read_asset_cached(_HISTORY_SCRIPT),
         "__INITIAL_VIEW__": initial_view,
         "__API_SOURCE__": DETECTION_PROVIDER,
         "__DEFAULT_MODEL__": active_model,
@@ -96,7 +121,7 @@ async def get_test_page():
 
 @app.get("/tasks", response_class=HTMLResponse, include_in_schema=False)
 async def get_tasks_page():
-    html = _TASKS_PAGE.read_text(encoding="utf-8").replace(
-        "__DAILY_TOKEN_SCRIPT__", _TOKEN_SCRIPT.read_text(encoding="utf-8")
+    html = _read_asset_cached(_TASKS_PAGE).replace(
+        "__DAILY_TOKEN_SCRIPT__", _read_asset_cached(_TOKEN_SCRIPT)
     )
     return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})

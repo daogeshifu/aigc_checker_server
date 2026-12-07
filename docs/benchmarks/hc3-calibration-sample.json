@@ -1,0 +1,134 @@
+{
+  "version": "calibration_v1",
+  "train_splits": [
+    "train",
+    "calibration"
+  ],
+  "train_sample_count": 96,
+  "uses_probability": false,
+  "profiles": {
+    "default": {
+      "features": [
+        "qwen_score",
+        "feature_score",
+        "lexical_diversity",
+        "repeated_ngram_ratio",
+        "burstiness",
+        "punctuation_density",
+        "connector_density"
+      ],
+      "means": [
+        38.141667,
+        40.685473,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "stds": [
+        28.464919,
+        18.864001,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "weights": [
+        0.852416,
+        1.758071,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bias": 0.12039,
+      "temperature": 1.0,
+      "sample_count": 96
+    },
+    "en": {
+      "features": [
+        "qwen_score",
+        "feature_score",
+        "lexical_diversity",
+        "repeated_ngram_ratio",
+        "burstiness",
+        "punctuation_density",
+        "connector_density"
+      ],
+      "means": [
+        34.416667,
+        39.147197,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "stds": [
+        31.569258,
+        16.877542,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "weights": [
+        0.856151,
+        1.248927,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bias": 0.013704,
+      "temperature": 1.0,
+      "sample_count": 48
+    },
+    "zh": {
+      "features": [
+        "qwen_score",
+        "feature_score",
+        "lexical_diversity",
+        "repeated_ngram_ratio",
+        "burstiness",
+        "punctuation_density",
+        "connector_density"
+      ],
+      "means": [
+        41.866667,
+        42.22375,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "stds": [
+        24.415854,
+        20.545488,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "weights": [
+        0.537915,
+        1.767906,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bias": 0.128899,
+      "temperature": 1.0,
+      "sample_count": 48
+    }
+  }
+}

@@ -115,6 +115,9 @@ def resources(config, cpus, memory):
     positive(config["SCORER_WAIT_SECONDS"], "SCORER_WAIT_SECONDS")
     if config["MODEL_SOURCE"] not in {"modelscope", "huggingface"}:
         raise ValueError("MODEL_SOURCE 必须是 modelscope 或 huggingface")
+    performer = config.get("SCORER_PERFORMER_MODEL", "").strip()
+    if performer and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", performer):
+        raise ValueError("SCORER_PERFORMER_MODEL 必须为 models/ 下的文件名，不能包含路径分隔符")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*", config["OLLAMA_DEPLOY_MODEL"]):
         raise ValueError("OLLAMA_DEPLOY_MODEL 格式不正确")
     return {"enabled": enabled, "ollama_enabled": local, "ollama_cpu": ollama_cpu, "scorer_cpu": scorer_cpu,
@@ -174,6 +177,8 @@ def deploy_scorer(root, config, limits):
         env = {"SCORER_MODEL_PATH": f"/models/{MODEL_FILE}", "SCORER_THREADS": str(limits["threads"]),
                "OPENBLAS_NUM_THREADS": str(limits["threads"]), "OMP_NUM_THREADS": str(limits["threads"]),
                **{key: config[key] for key in ("SCORER_CONTEXT_TOKENS", "SCORER_STRIDE_TOKENS", "SCORER_MAX_TOKENS")}}
+        if config.get("SCORER_PERFORMER_MODEL", "").strip():
+            env["SCORER_PERFORMER_MODEL_PATH"] = f"/models/{config['SCORER_PERFORMER_MODEL'].strip()}"
         for key, value in env.items():
             args.extend(["-e", f"{key}={value}"])
         docker(*args, "aigc-cpu-scorer:0.1")

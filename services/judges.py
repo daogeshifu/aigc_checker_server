@@ -14,7 +14,8 @@ from services.task_log import record_task_event
 
 logger = logging.getLogger(__name__)
 
-LOCAL_JUDGE_SKIP_SHORT_CHARS = int(os.getenv("LOCAL_JUDGE_SKIP_SHORT_CHARS", "170"))
+# 按语种信息密度对齐短块跳过阈值：80 汉字信息量与 ~110 英文字符相当，避免中文分块被大量误跳过。
+LOCAL_JUDGE_SKIP_SHORT_CHARS = int(os.getenv("LOCAL_JUDGE_SKIP_SHORT_CHARS", "80"))
 LOCAL_JUDGE_SKIP_LIST_RATIO = float(os.getenv("LOCAL_JUDGE_SKIP_LIST_RATIO", "0.55"))
 LOCAL_JUDGE_SKIP_SHORT_CHARS_EN = int(os.getenv("LOCAL_JUDGE_SKIP_SHORT_CHARS_EN", "110"))
 LOCAL_JUDGE_SKIP_LIST_RATIO_EN = float(os.getenv("LOCAL_JUDGE_SKIP_LIST_RATIO_EN", "0.75"))

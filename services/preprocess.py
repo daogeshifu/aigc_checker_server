@@ -194,6 +194,21 @@ def chunk_text(text: str, target_size: int = CHUNK_TARGET_CHARS, min_size: int =
     ]
 
 
+def _keyword_stats(text: str, keywords: tuple[str, ...]) -> tuple[int, int]:
+    """统计关键词总命中次数与不同关键词种数；英文词强制词边界，避免子串误判。"""
+    total_hits = 0
+    distinct_hits = 0
+    for keyword in keywords:
+        if keyword.isascii():
+            hits = len(re.findall(rf"\b{re.escape(keyword)}\b", text))
+        else:
+            hits = text.count(keyword)
+        if hits:
+            total_hits += hits
+            distinct_hits += 1
+    return total_hits, distinct_hits
+
+
 def detect_genre(text: str) -> str:
     """通过关键词命中数和结构特征判断文本文体，决定后续评分策略的保守程度。
 
@@ -215,42 +230,43 @@ def detect_genre(text: str) -> str:
     if list_hits / line_count >= 0.4:
         return "list_or_table"
 
-    # 学术文：论文关键词或参考文献格式 [数字]
-    academic_hits = sum(
-        lowered.count(keyword)
-        for keyword in ("abstract", "introduction", "methodology", "results", "conclusion", "参考文献", "摘要", "本文", "研究", "实验", "样本")
+    # 学术文：论文关键词（需多维命中或高频）或“参考文献标注 [数字] + 至少 1 个学术关键词”
+    academic_hits, academic_distinct = _keyword_stats(
+        lowered,
+        ("abstract", "introduction", "methodology", "results", "conclusion", "参考文献", "摘要", "本文", "研究", "实验", "样本"),
     )
-    if academic_hits >= 3 or re.search(r"\[\d+\]", cleaned):
+    has_citation = bool(re.search(r"\[\d+\]", cleaned))
+    if (academic_hits >= 3 and academic_distinct >= 2) or academic_hits >= 5 or (has_citation and academic_hits >= 1):
         return "academic"
 
-    # 商业文档：PRD/OKR/里程碑等项目管理关键词
-    business_hits = sum(
-        lowered.count(keyword)
-        for keyword in ("prd", "kpi", "okr", "roadmap", "milestone", "owner", "deadline", "budget", "交付", "里程碑", "目标", "需求", "负责人", "验收")
+    # 商业文档：PRD/OKR/里程碑等项目管理关键词（避免单个常见词反复出现导致误判）
+    business_hits, business_distinct = _keyword_stats(
+        lowered,
+        ("prd", "kpi", "okr", "roadmap", "milestone", "owner", "deadline", "budget", "交付", "里程碑", "目标", "需求", "负责人", "验收"),
     )
-    if business_hits >= 3:
+    if (business_hits >= 3 and business_distinct >= 2) or business_hits >= 5:
         return "business_doc"
 
     # SEO 博客：搜索优化相关关键词
-    seo_hits = sum(
-        lowered.count(keyword)
-        for keyword in ("seo", "关键词", "长尾词", "搜索量", "流量", "转化率", "收录", "排名")
+    seo_hits, _ = _keyword_stats(
+        lowered,
+        ("seo", "关键词", "长尾词", "搜索量", "流量", "转化率", "收录", "排名"),
     )
     if seo_hits >= 2:
         return "seo_blog"
 
     # 营销文案：促销/活动类关键词
-    marketing_hits = sum(
-        lowered.count(keyword)
-        for keyword in ("立即", "马上", "限时", "品牌", "增长", "欢迎", "点击", "免费", "exclusive", "offer", "campaign")
+    marketing_hits, marketing_distinct = _keyword_stats(
+        lowered,
+        ("立即", "马上", "限时", "品牌", "增长", "欢迎", "点击", "免费", "exclusive", "offer", "campaign"),
     )
-    if marketing_hits >= 3:
+    if (marketing_hits >= 3 and marketing_distinct >= 2) or marketing_hits >= 5:
         return "marketing"
 
     # 翻译文本：含翻译标记词，或正文开头同时含中英文且有冒号
-    translation_hits = sum(
-        lowered.count(keyword)
-        for keyword in ("译文", "原文", "translation", "translated", "source text", "target text", "直译", "意译")
+    translation_hits, _ = _keyword_stats(
+        lowered,
+        ("译文", "原文", "translation", "translated", "source text", "target text", "直译", "意译"),
     )
     mixed_language = bool(re.search(r"[\u4e00-\u9fff]", cleaned) and re.search(r"[A-Za-z]{3,}", cleaned))
     if translation_hits >= 1 or (mixed_language and "：" in cleaned and "：" in cleaned[:60]):

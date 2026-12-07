@@ -67,7 +67,7 @@ sudo bash manage.sh stop            # 停止服务，保留模型与数据
 
 - 真实特征计算
 - 文档分块检测
-- 本地 Ollama 模型判别
+- 由 Ollama 或百炼提供 Qwen 分块判别
 - 规则修正
 - 文档级聚合
 - 可选远程复核
@@ -95,6 +95,8 @@ sudo bash manage.sh stop            # 停止服务，保留模型与数据
 
 ## 当前执行策略
 
+交互图可在服务的 `/demo/flow` 查看，`/demo/flow/scan` 可单独查看检测分支。仓库内也可直接阅读[业务流程图与判定规则](BUSINESS_LOGIC.md)。
+
 ### `/api/scan`
 
 当前 `scan` 实际执行策略固定为：
@@ -102,17 +104,17 @@ sudo bash manage.sh stop            # 停止服务，保留模型与数据
 - 检测提供方由 `DETECTION_PROVIDER` 选择 Ollama 或百炼
 - Ollama 模型由 `OLLAMA_MODEL` 配置，百炼模型由 `BAILIAN_MODEL` 配置
 - 请求中的 `api_source` 保留为兼容参数
-- Pro 用户在低置信度或边界结果时可触发 Azure 复核；OpenRouter 不参与复核
+- 启用复核后，Pro 请求在置信度低、风险分处于 40–65，或学术、商务、列表及表格文体且高风险块至多一个时，可触发 Azure 复核
 
 ### `/api/reduce`
 
 当前 `reduce` 执行链路为：
 
 1. 先对原文执行完整检测
-2. 执行语义改写
-3. 执行本地表达扰动
-4. 对改写结果再次检测
-5. 返回改写前后 AI 风格风险分和质量分
+2. 由 Azure 进行语义改写，调用或解析异常时尝试 OpenRouter
+3. 得到有效新稿后，由服务端选定的 Qwen 调整表达，再用本地规则整理列表和补回细节
+4. 对候选稿执行完整复检，无有效新稿时复检原文
+5. 仅在有改写且风险分严格下降时交付新稿，返回最终文本、前后风险分及质量分
 
 ## 系统架构
 
@@ -193,23 +195,21 @@ requirements.txt
    - `judge_chunk_with_qwen`
    - `score_chunk`
 7. `aggregate_document`
-8. Pro 用户按条件触发远程复核
+8. 按配置测量原文 NLL/PPL，再按套餐和主检测结果决定是否触发 Azure 复核
 9. 输出最终结果
 
-### 3. 本地模型调用策略
+### 3. 分块模型调用策略
 
 判别模型由 `.env` 配置：`DETECTION_PROVIDER=ollama` 使用 `OLLAMA_MODEL`；`bailian` 使用 `BAILIAN_MODEL`。表达扰动也跟随该提供方。完整配置见 [统一管理说明](docs/DEPLOYMENT.md)。
 
-并不是所有 chunk 都一定调用本地模型。
+下列分块按规则直接使用统计分。
 
-以下场景可能直接走启发式而跳过本地 Qwen：
-
-- 极短 chunk
-- 单句 chunk
+- 符合短块规则的非英文文本
+- 至多一句且未超过对应语言短块阈值的文本
 - 强结构化列表块
 - 将 `QWEN_SCORE_WEIGHT` 设为 0 后的全部文本块
 
-因此实际本地模型调用次数通常小于 chunk 数。
+尝试调用 Qwen 时遇到超时或无效结果，也会回退到统计分。报告中的 `judge_mode` 记录每块实际走过的路径。
 
 ## 特征工程
 

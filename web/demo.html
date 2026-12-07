@@ -434,7 +434,7 @@
 
   <div class="flowchart-layout" aria-label="整体业务流程与检测分支详细流程">
     <section class="execution-section flowchart-section" aria-label="整体业务流程图">
-      <iframe class="flowchart-frame" id="flowchartFrame" src="/demo/flow" title="整体业务流程图：完整总览、检测与复核、改写与回滚、输出与进度" loading="lazy"></iframe>
+      <iframe class="flowchart-frame" id="flowchartFrame" src="/demo/flow" title="整体业务流程图：业务总览、检测与复核、改写与回滚、任务与结果" loading="lazy"></iframe>
     </section>
     <section class="execution-section flowchart-section" aria-label="检测分支 api/scan 详细流程节点图">
       <iframe class="flowchart-frame" id="scanFlowchartFrame" src="/demo/flow/scan" title="检测分支 · /api/scan 详细流程节点图" loading="lazy"></iframe>
@@ -500,16 +500,16 @@
       'api.scan.accept':'接收检测请求并完成鉴权', 'api.reduce.accept':'接收改写请求并完成鉴权',
       'scan.start':'确定本次检测路由', 'scan.preprocess.clean':'清洗与规范化文本',
       'scan.language.detect':'识别文本语言', 'scan.genre.detect':'识别文体类型',
-      'scan.features.document':'切词并提取文档特征', 'scan.chunking.finish':'按句子完成智能分块',
+      'scan.features.document':'切词并提取文档特征', 'scan.chunking.finish':'按自然段组合检测块',
       'scan.chunk.features':'提取分块统计特征', 'judge.route.heuristic':'跳过 Qwen，直接使用统计计算',
       'judge.route.qwen':'调用 Qwen 判别', 'judge.qwen.finish':'Qwen 返回分块判断',
-      'judge.qwen.fallback':'Qwen 不可用，回退统计计算', 'scan.chunk.score':'融合模型判断与统计特征并校正',
+      'judge.qwen.fallback':'Qwen 不可用，回退统计计算', 'scan.chunk.score':'计算并修正分块风险分',
       'provider.azure.success':'Azure 调用成功', 'provider.azure.failure':'Azure 调用失败',
       'provider.openrouter.success':'OpenRouter 调用成功', 'provider.openrouter.failure':'OpenRouter 调用失败',
       'scan.probability.finish':'完成原文 PPL / NLL 测量', 'scan.probability.failure':'原文概率测量失败',
       'scan.aggregate.finish':'按字符权重聚合文档结果', 'review.decision':'判断是否需要远端大模型复核',
       'review.trigger':'触发远端大模型复核', 'review.skip':'跳过远端大模型复核',
-      'review.merge':'融合本地与远端复核分数', 'provider.azure.call':'调用 Azure 大模型',
+      'review.merge':'融合主检测与 Azure 复核分数', 'provider.azure.call':'调用 Azure 大模型',
       'provider.openrouter.call':'调用 OpenRouter 大模型', 'provider.openrouter.proxy_call':'通过代理调用 OpenRouter',
       'scan.finish':'完成本轮检测', 'rewrite.pipeline.start':'启动组合式改写流水线',
       'rewrite.step.start':'启动改写步骤', 'rewrite.step.finish':'完成改写步骤',

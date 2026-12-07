@@ -113,6 +113,30 @@ def _tokenize(text: str) -> list[str]:
     return [token.lower() for token in _TOKEN_RE.findall(text)]
 
 
+def _mattr(tokens: list[str], window: int = 50) -> float:
+    """滑动窗口平均词汇多样性（MATTR），消除普通 TTR 随文档长度单调衰减的偏差。"""
+    n = len(tokens)
+    if n == 0:
+        return 0.0
+    if n <= window:
+        return len(set(tokens)) / n
+    counts = Counter(tokens[:window])
+    unique = len(counts)
+    total_ratio = unique / window
+    for index in range(window, n):
+        leaving = tokens[index - window]
+        counts[leaving] -= 1
+        if counts[leaving] == 0:
+            del counts[leaving]
+            unique -= 1
+        entering = tokens[index]
+        if counts[entering] == 0:
+            unique += 1
+        counts[entering] += 1
+        total_ratio += unique / window
+    return total_ratio / (n - window + 1)
+
+
 def _count_connectors(text: str, language: str) -> int:
     """按语言统计连接词。"""
     lowered = text.lower()
@@ -204,8 +228,9 @@ def _extract_features(text: str, language: str | None = None) -> dict:
     # 去除空白后的紧凑文本，用于计算字符数和数字密度
     compact = re.sub(r"\s+", "", cleaned)
     sentences = split_sentences(cleaned)
-    # 每句的紧凑字符数，用于计算句长统计量
+    # 每句的紧凑字符数，用于计算句长统计量；同时计算词级句长统计以辅助英文节奏判断
     sentence_lengths = [len(re.sub(r"\s+", "", sentence)) for sentence in sentences]
+    sentence_word_counts = [len(_tokenize(sentence)) for sentence in sentences]
     lines = [paragraph.group() for paragraph in paragraphs(cleaned)]
     paragraph_lengths = [len(re.sub(r"\s+", "", line)) for line in lines]
     tokens = _tokenize(cleaned)
@@ -223,9 +248,12 @@ def _extract_features(text: str, language: str | None = None) -> dict:
 
     avg_sentence_length = _safe_mean(sentence_lengths)
     sentence_length_std = _safe_std(sentence_lengths)
+    avg_sentence_words = _safe_mean(sentence_word_counts)
+    sentence_word_std = _safe_std(sentence_word_counts)
     # burstiness = 变异系数，衡量句长波动程度
     burstiness = sentence_length_std / avg_sentence_length if avg_sentence_length else 0.0
     lexical_diversity = len(set(tokens)) / token_count if token_count else 0.0
+    mattr = _mattr(tokens)
     paragraph_length_variance = statistics.pvariance(paragraph_lengths) if len(paragraph_lengths) > 1 else 0.0
 
     return {
@@ -235,8 +263,11 @@ def _extract_features(text: str, language: str | None = None) -> dict:
         "language": language,
         "avg_sentence_length": round(avg_sentence_length, 4),
         "sentence_length_std": round(sentence_length_std, 4),
+        "avg_sentence_words": round(avg_sentence_words, 4),
+        "sentence_word_std": round(sentence_word_std, 4),
         "burstiness": round(burstiness, 4),
         "lexical_diversity": round(lexical_diversity, 4),
+        "mattr": round(mattr, 4),
         "repeated_ngram_ratio": round(_repeated_ngram_ratio(cleaned, language), 4),
         "punctuation_density": round(punctuation_count / char_count, 4) if char_count else 0.0,
         "connector_density": round(connector_count / max(token_count, 1), 4),

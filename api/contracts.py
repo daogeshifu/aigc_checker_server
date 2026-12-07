@@ -23,14 +23,14 @@ class ProbabilityUnavailable(DocumentedResponse):
 
 class ProbabilityMeasured(TokenProbabilityResult):
     status: Literal["measured"]
-    used_in_risk_score: Literal[False] = Field(description="当前测量结果不参与风险分。")
+    used_in_risk_score: bool = Field(description="仅在启用包含概率特征的校准模型时为 true，否则为 false。")
 
 
 class DetectionMetrics(DocumentedResponse):
     perplexity: float | None = Field(description="独立评分服务实测的原文困惑度；关闭或失败时为 null，不是模型生成的估计值。")
     nll: float | None = Field(description="原文 token 平均负对数概率；perplexity=exp(nll)。")
     burstiness: float = Field(description="全文句长标准差/平均句长，属于文本统计指标。")
-    binoculars: None = Field(description="Binoculars 尚未实现，始终为 null。")
+    binoculars: float | None = Field(description="双模型实测 Binoculars 比值（Observer NLL / Cross-NLL）；未配置第二参考模型时为 null。")
 
 
 class ChunkBreakdown(DocumentedResponse):
@@ -86,7 +86,7 @@ class AzureReview(DocumentedResponse):
 class DetectionEngine(DocumentedResponse):
     checker: str
     version: str
-    score_semantics: Literal["uncalibrated_risk_score"]
+    score_semantics: Literal["uncalibrated_risk_score", "calibrated_risk_score"]
     requested_api_source: str
     requested_model: str | None
     scan_api_source: Literal["ollama", "bailian"] = Field(description="实际检测提供方，由服务器 DETECTION_PROVIDER 决定。")
@@ -99,11 +99,11 @@ class ScanResponse(DocumentedResponse):
     label: str = Field(description="AI Generated / Mixed / Human Written；低置信度返回 Insufficient Evidence。")
     score_label: str = Field(description="按分数区间映射的标签，即使证据不足仍保留。")
     assessment_status: Literal["assessed", "insufficient_evidence"]
-    risk_score: float = Field(ge=0, le=100, description="尚未校准的 AI 风格风险分，不是 AI 来源概率或 AI 内容占比。")
-    ai_probability: str = Field(description="兼容旧字段，以两位小数字符串返回，与 risk_score 对应；名称含 probability 但不是实际概率。")
-    score_semantics: Literal["uncalibrated_risk_score"]
-    calibrated: Literal[False]
-    confidence: Literal["low", "medium", "high"] = Field(description="规则调整后的置信度等级，尚未做统计校准。")
+    risk_score: float = Field(ge=0, le=100, description="AI 风格风险分；仅 calibrated=true 时经过标注校准，否则不是 AI 来源概率或占比。")
+    ai_probability: str = Field(description="兼容旧字段，以两位小数字符串返回，与 risk_score 对应；名称含 probability 但未校准时不是实际概率。")
+    score_semantics: Literal["uncalibrated_risk_score", "calibrated_risk_score"]
+    calibrated: bool
+    confidence: Literal["low", "medium", "high"] = Field(description="规则调整后的置信度等级。")
     warnings: list[str]
     plan: Literal["free", "pro"]
     document_features: dict[str, Any] = Field(description="全文实算统计特征；pseudo_perplexity 是保留空接口，返回 null。")
@@ -127,8 +127,8 @@ class ReduceResponse(DocumentedResponse):
     rewrite: bool = Field(description="是否最终保留了改写结果。")
     ai_probability: str = Field(description="原文 AI 风格风险分，两位小数字符串，非来源概率。")
     ai_reduced_probability: str = Field(description="最终保留文本的风险分，回滚时等于原文分数。")
-    score_semantics: Literal["uncalibrated_risk_score"]
-    calibrated: Literal[False]
+    score_semantics: Literal["uncalibrated_risk_score", "calibrated_risk_score"]
+    calibrated: bool
     detection_status_before: Literal["assessed", "insufficient_evidence"]
     detection_status_after: Literal["assessed", "insufficient_evidence"]
     quality_score: float = Field(ge=0, le=100, description="基于词汇重叠、长度和分数下降的启发式质量分，不是事实准确率。")
@@ -185,16 +185,30 @@ class TaskDetailResponse(TaskSummary):
     execution_summary: dict[str, Any] = Field(description="local 为历史字段名，表示主 Qwen 判别器；provider 可为 bailian/ollama。third_party 为 Azure 复核/语义改写等辅助调用汇总；detection_modes 区分判别、统计及回退。")
 
 
+class JobSubmitResponse(DocumentedResponse):
+    task_id: str = Field(description="已受理的异步作业 ID。")
+    task_type: Literal["scan", "reduce"]
+    status: Literal["running"]
+    poll_url: str = Field(description="脱敏进度与执行轨迹轮询地址。")
+    result_url: str = Field(description="带业务 Token 获取完整结果的接口地址（仅进程内短时缓存，不落盘原文）。")
+
+
+class JobResultPendingResponse(DocumentedResponse):
+    task_id: str
+    status: Literal["running"]
+    result: TaskProgressResult
+
+
 class ErrorResponse(BaseModel):
     detail: str
 
 
-def error_responses(*, task=False, forbidden=False, missing=False, authenticated=True):
+def error_responses(*, task=False, forbidden=False, missing=False, authenticated=True, rate_limited=False):
     responses = {
         401: {"model": ErrorResponse, "description": "缺少有效 Bearer Token 或 Token 无效；请使用业务访问 Token，而非模型 API Key。"},
     } if authenticated else {}
     if forbidden:
-        responses[403] = {"model": ErrorResponse, "description": "当前套餐不支持改写，Free 套餐需要 Pro 权限。"}
+        responses[403] = {"model": ErrorResponse, "description": "当前套餐或身份无权访问该接口。"}
     if task:
         header = {"X-Task-ID": {"description": "已经创建的任务 ID，可继续查询脱敏执行轨迹。", "schema": {"type": "string"}}}
         responses.update({
@@ -203,6 +217,8 @@ def error_responses(*, task=False, forbidden=False, missing=False, authenticated
             500: {"model": ErrorResponse, "description": "检测/改写主流程异常。", "headers": header},
             502: {"model": ErrorResponse, "description": "引擎结果无法解析。", "headers": header},
         })
+    if rate_limited:
+        responses[429] = {"model": ErrorResponse, "description": "超过单 Token 频率限制，请按 Retry-After 稍后重试。"}
     if missing:
-        responses[404] = {"model": ErrorResponse, "description": "任务不存在或已过期。"}
+        responses[404] = {"model": ErrorResponse, "description": "任务或作业结果不存在或已过期。"}
     return responses

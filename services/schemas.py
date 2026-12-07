@@ -71,6 +71,15 @@ class TokenProbabilityResult(BaseModel):
     perplexity: float = Field(ge=1, allow_inf_nan=False)
     nll_std: float = Field(ge=0, allow_inf_nan=False)
     elapsed_seconds: float = Field(ge=0, allow_inf_nan=False)
+    # 基于真实 token logprobs 派生的附加分布统计与可选双模型 Binoculars 指标（未启用时严格为 None）
+    nll_p10: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    nll_p50: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    nll_p90: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    low_surprisal_ratio: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    burstiness_nll: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cross_nll: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    binoculars_score: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    performer_model: str | None = None
 
     @model_validator(mode="after")
     def validate_measurement(self):
@@ -80,4 +89,7 @@ class TokenProbabilityResult(BaseModel):
             raise ValueError("Stride must leave at least one token of context")
         if not math.isclose(math.log(self.perplexity), self.nll, abs_tol=1e-5):
             raise ValueError("Perplexity must equal exp(mean token NLL)")
+        if self.binoculars_score is not None and self.cross_nll is not None:
+            if not math.isclose(self.binoculars_score, self.nll / self.cross_nll, rel_tol=1e-4, abs_tol=1e-5):
+                raise ValueError("Binoculars score must equal observer NLL divided by cross-NLL")
         return self

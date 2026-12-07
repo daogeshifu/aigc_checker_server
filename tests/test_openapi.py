@@ -28,12 +28,16 @@ class OpenApiTests(unittest.TestCase):
         self.assertIn('DETECTION_PROVIDER', description)
         self.assertIn(detect.DETECTION_PROVIDER, description)
         self.assertIn('不是 AI 来源概率', description)
-        self.assertIn('Binoculars 尚未实现', description)
-        self.assertEqual(schema['info']['version'], '2.3.0')
+        self.assertIn('SCORER_PERFORMER_MODEL_PATH', description)
+        self.assertEqual(schema['info']['version'], '2.4.0')
         segment = schema['components']['schemas']['DetectionSegment']
         self.assertEqual(set(segment['required']), {'chunk_id', 'granularity', 'text', 'ai_probability', 'level',
                                                     'judge_mode', 'confidence_level'})
-        self.assertEqual(set(schema['paths']), {'/api/scan', '/api/reduce', '/api/tasks', '/api/tasks/{task_id}'})
+        self.assertEqual(set(schema['paths']), {
+            '/api/scan', '/api/reduce',
+            '/api/jobs/scan', '/api/jobs/reduce', '/api/jobs/{task_id}/result',
+            '/api/tasks', '/api/tasks/{task_id}',
+        })
         self.assertIn('bailian', schema['components']['schemas']['DetectionEngine']['properties']['scan_api_source']['enum'])
         for path in ['/api/scan', '/api/reduce']:
             operation = schema['paths'][path]['post']

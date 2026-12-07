@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - fallback for minimal local env
     httpx = None
 
 from services.aggregate import QWEN_SCORE_WEIGHT, aggregate_document, score_chunk
+from services.calibration import apply_document_calibration
 from services.concurrency import bounded_concurrency
 from services.azure_client import create_azure_client, request_options as azure_request_options
 from services.features import extract_chunk_features, extract_document_features
@@ -38,14 +39,11 @@ from services.task_log import record_task_event
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler("nohup.out", encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
+    handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger(__name__)
 
-ENGINE_VERSION = "2.3.0"
+ENGINE_VERSION = "2.4.0"
 API_SOURCE = os.getenv("API_SOURCE", DETECTION_PROVIDER).lower()
 SUPPORTED_API_SOURCES = {"ollama", "bailian", "azure", "openrouter"}
 SCAN_API_SOURCE = DETECTION_PROVIDER
@@ -55,8 +53,9 @@ OPENROUTER_DEFAULT_MODEL = os.getenv("OPENROUTER_MODEL", "qwen/qwen-plus")
 OPENROUTER_REWRITE_MODEL = os.getenv("OPENROUTER_REWRITE_MODEL", OPENROUTER_DEFAULT_MODEL)
 OLLAMA_REWRITE_NUM_CTX = int(os.getenv("OLLAMA_REWRITE_NUM_CTX", "4096"))
 OLLAMA_REWRITE_NUM_PREDICT = int(os.getenv("OLLAMA_REWRITE_NUM_PREDICT", "1024"))
-PROXY_BASE_URL = os.getenv("PROXY_BASE_URL", "http://119.28.110.115:5000")
-PROXY_TOKEN = os.getenv("PROXY_TOKEN", "10a8ed53-e497-4f59-9662-0c650dd889ff")
+# 不再在源码中硬编码公网代理地址与凭据；走 OPENROUTER_SEND_MODE=proxy 时必须由 .env 显式配置。
+PROXY_BASE_URL = os.getenv("PROXY_BASE_URL", "").strip().rstrip("/")
+PROXY_TOKEN = os.getenv("PROXY_TOKEN", "").strip()
 PRO_REVIEW_SOURCE = "azure"
 # Ignore legacy OpenRouter review model IDs; Azure requires a deployment name.
 PRO_REVIEW_MODEL = os.getenv("AZURE_REVIEW_DEPLOYMENT") or (
@@ -65,9 +64,15 @@ PRO_REVIEW_MODEL = os.getenv("AZURE_REVIEW_DEPLOYMENT") or (
 OPENROUTER_EXCLUDE_REASONING = os.getenv("OPENROUTER_EXCLUDE_REASONING", "true").lower() not in {"false", "0", "no"}
 # 远端二审全局开关，设为 false/0/no 可临时关闭，不影响本地检测流程
 REMOTE_REVIEW_ENABLED = os.getenv("REMOTE_REVIEW_ENABLED", "true").lower() not in {"false", "0", "no"}
+# 分块语义改写触发阈值：超长文档按高风险分块改写，防止单次 JSON 输出截断。
+REDUCE_CHUNKED_THRESHOLD = int(os.getenv("REDUCE_CHUNKED_THRESHOLD", "2400"))
+REDUCE_MIN_LENGTH_RATIO = float(os.getenv("REDUCE_MIN_LENGTH_RATIO", "0.55"))
+REDUCE_TRUNCATION_GUARD_MIN_CHARS = int(os.getenv("REDUCE_TRUNCATION_GUARD_MIN_CHARS", "400"))
+PROBABILITY_PARALLEL_WITH_CHUNKS = os.getenv("PROBABILITY_PARALLEL_WITH_CHUNKS", "true").lower() not in {"false", "0", "no"}
 
 _azure_client = None
 _openrouter_client = None
+_proxy_http_client = None
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -141,6 +146,18 @@ async def close_azure_client():
     _azure_client = None
 
 
+async def close_remote_clients():
+    """在应用退出时统一关闭 Azure、OpenRouter 与代理 HTTP 连接池。"""
+    global _openrouter_client, _proxy_http_client
+    await close_azure_client()
+    if _openrouter_client is not None:
+        await _openrouter_client.close()
+    _openrouter_client = None
+    if _proxy_http_client is not None:
+        await _proxy_http_client.aclose()
+    _proxy_http_client = None
+
+
 def _get_openrouter_client():
     """获取 OpenRouter 异步客户端（单例模式），未配置 API Key 时返回 None。"""
     global _openrouter_client
@@ -148,7 +165,7 @@ def _get_openrouter_client():
         return _openrouter_client
 
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
-    if not openrouter_key:
+    if not openrouter_key or openrouter_key.startswith(("replace_", "REPLACE_")):
         return None
 
     from openai import AsyncOpenAI
@@ -158,11 +175,20 @@ def _get_openrouter_client():
     return _openrouter_client
 
 
+def _get_proxy_http_client():
+    global _proxy_http_client
+    if _proxy_http_client is None and httpx is not None:
+        _proxy_http_client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0))
+    return _proxy_http_client
+
+
 async def _send_by_proxy(messages: list, model: str) -> str:
     """通过内部代理转发请求到 OpenRouter，返回模型的原始文本响应。
 
-    优先使用 httpx 异步客户端，若未安装则退回到标准库 urllib（阻塞线程）。
+    优先复用 httpx 异步连接池，若未安装则退回到标准库 urllib（阻塞线程）。
     """
+    if not PROXY_BASE_URL or not PROXY_TOKEN or PROXY_TOKEN.startswith(("replace_", "REPLACE_")):
+        raise RuntimeError("OpenRouter 代理未配置（缺少 PROXY_BASE_URL 或 PROXY_TOKEN）")
     url = f"{PROXY_BASE_URL}/api/chats/openrouter/{model}"
     payload = {
         "messages": messages,
@@ -170,11 +196,10 @@ async def _send_by_proxy(messages: list, model: str) -> str:
         "version": 0,
     }
     if httpx is not None:
-        # httpx 异步方式，适合高并发场景
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(url, json=payload)
-            response.raise_for_status()
-            data = response.json()
+        client = _get_proxy_http_client()
+        response = await client.post(url, json=payload)
+        response.raise_for_status()
+        data = response.json()
     else:
         # 回退到 urllib，需借助线程池以避免阻塞事件循环
         data = await asyncio.to_thread(_send_by_proxy_via_urllib, url, payload)
@@ -481,8 +506,19 @@ def _build_perturb_prompt(original_content: str, rewritten_text: str, detection_
     )
 
 
-def _collapse_list_style(text: str) -> tuple[str, list[dict]]:
-    """将过度整齐的短句列表合并为更自然的段落节奏。"""
+def _length_retained(original_text: str, candidate_text: str) -> bool:
+    """防止中长文输出截断导致改写稿丢失大片内容（短文允许精炼表达）。"""
+    orig_len = len(clean_text(original_text))
+    cand_len = len(clean_text(candidate_text))
+    if orig_len == 0:
+        return cand_len > 0
+    if orig_len < REDUCE_TRUNCATION_GUARD_MIN_CHARS:
+        return cand_len > 0
+    return cand_len >= max(40, int(orig_len * REDUCE_MIN_LENGTH_RATIO))
+
+
+def _collapse_list_style(text: str, language: str | None = None) -> tuple[str, list[dict]]:
+    """将过度整齐的短句列表合并为更自然的段落节奏，按语种匹配标点。"""
     lines = [line.strip(" -\t") for line in text.splitlines() if line.strip()]
     if len(lines) < 4:
         return text, []
@@ -490,15 +526,17 @@ def _collapse_list_style(text: str) -> tuple[str, list[dict]]:
     if len(short_lines) < max(3, len(lines) - 1):
         return text, []
 
+    lang = language or detect_language(text)
+    joiner, period = ("；", "。") if lang == "zh" else ("; ", ".")
     merged = []
     buffer: list[str] = []
     for line in lines:
         buffer.append(line.rstrip(".;。；"))
         if len(buffer) == 2:
-            merged.append("; ".join(buffer) + ".")
+            merged.append(joiner.join(buffer) + period)
             buffer = []
     if buffer:
-        merged.append(buffer[0] if buffer[0].endswith((".", "!", "?", "。", "！", "？")) else buffer[0] + ".")
+        merged.append(buffer[0] if buffer[0].endswith((".", "!", "?", "。", "！", "？")) else buffer[0] + period)
 
     updated = "\n\n".join(merged).strip()
     if not updated or updated == text.strip():
@@ -512,21 +550,37 @@ def _collapse_list_style(text: str) -> tuple[str, list[dict]]:
     ]
 
 
-def _inject_detail_anchors(original_text: str, rewritten_text: str) -> tuple[str, list[dict]]:
-    """补回原文中的数字/细节锚点，避免改写后过于抽象。"""
+def _extract_fact_tokens(sentence: str) -> list[str]:
+    """提取句中的数字、日期、百分比与编号等核心事实锚点。"""
+    return re.findall(r"\d+(?:[.,:/-]\d+)*%?", sentence)
+
+
+def _inject_detail_anchors(original_text: str, rewritten_text: str, language: str | None = None) -> tuple[str, list[dict]]:
+    """仅在核心数字/事实细节确实丢失时才补回锚点句，避免已意译保留的句子被重复追加到文末。"""
     anchors = _select_detail_anchors(original_text, limit=2)
     if not anchors:
         return rewritten_text, []
 
     rewritten_norm = _normalize_compare_text(rewritten_text)
-    missing = [sentence for sentence in anchors if _normalize_compare_text(sentence) not in rewritten_norm]
+    missing: list[str] = []
+    for sentence in anchors:
+        if _normalize_compare_text(sentence) in rewritten_norm:
+            continue
+        facts = _extract_fact_tokens(sentence)
+        # 若该锚点句中的关键数字/编号在改写稿里均已保留，说明模型已意译保留事实，不再冗余追加。
+        if facts and all(token in rewritten_text for token in facts):
+            continue
+        missing.append(sentence)
     if not missing:
         return rewritten_text, []
 
+    lang = language or detect_language(rewritten_text)
+    period = "。" if lang == "zh" else "."
+    sep = "" if lang == "zh" else " "
     updated = rewritten_text.rstrip()
     if updated and not updated.endswith((".", "!", "?", "。", "！", "？")):
-        updated += "."
-    updated = f"{updated}\n\n{' '.join(missing)}".strip()
+        updated += period
+    updated = f"{updated}\n\n{sep.join(missing)}".strip()
     return updated, [
         {
             "original": "",
@@ -537,17 +591,18 @@ def _inject_detail_anchors(original_text: str, rewritten_text: str) -> tuple[str
     ]
 
 
-def _rule_injection_step(original_text: str, current_text: str) -> dict:
-    """规则注入：恢复细节锚点并削弱列表化表达。"""
+def _rule_injection_step(original_text: str, current_text: str, language: str | None = None) -> dict:
+    """规则注入：恢复缺失的细节锚点并按语种削弱列表化表达。"""
     updated_text = current_text
     changes: list[dict] = []
+    lang = language or detect_language(current_text)
 
-    collapsed_text, collapse_changes = _collapse_list_style(updated_text)
+    collapsed_text, collapse_changes = _collapse_list_style(updated_text, language=lang)
     if collapse_changes:
         updated_text = collapsed_text
         changes.extend(collapse_changes)
 
-    anchored_text, detail_changes = _inject_detail_anchors(original_text, updated_text)
+    anchored_text, detail_changes = _inject_detail_anchors(original_text, updated_text, language=lang)
     if detail_changes:
         updated_text = anchored_text
         changes.extend(detail_changes)
@@ -740,10 +795,19 @@ def _quality_score(original: str, rewritten: str, before: float, after: float) -
     return round(_clamp(0.6 * preservation + 0.4 * improvement, 0, 100), 2)
 
 
-async def _semantic_rewrite_step(content: str, detection_result: dict, model: str | None, api_source: str | None, task_id: str | None = None) -> dict:
-    """Step1：先远端做深度语义改写，固定 Azure 优先，失败再回退 OpenRouter。"""
+async def _semantic_rewrite_single(
+    content: str,
+    detection_result: dict,
+    model: str | None,
+    api_source: str | None,
+    task_id: str | None = None,
+    *,
+    prompt_override: str | None = None,
+) -> dict:
+    """对单篇或单个高风险分块执行语义改写（Azure 优先，异常回退 OpenRouter）。"""
     requested_api_source = _normalize_api_source(api_source)
-    prompt = _build_semantic_rewrite_prompt(content, detection_result)
+    prompt = prompt_override or _build_semantic_rewrite_prompt(content, detection_result)
+    cleaned_original = clean_text(content)
 
     for rewrite_provider, provider_model in _semantic_rewrite_attempts():
         try:
@@ -775,7 +839,9 @@ async def _semantic_rewrite_step(content: str, detection_result: dict, model: st
             normalized = _normalize_rewrite_draft(raw, content)
             draft = RewriteDraftResult.model_validate(normalized).model_dump()
             reduced_text = clean_text(draft["reduced"] or content)
-            applied = bool(reduced_text and reduced_text != clean_text(content))
+            if reduced_text and not _length_retained(cleaned_original, reduced_text):
+                raise ValueError("语义改写输出过短，疑似截断")
+            applied = bool(reduced_text and reduced_text != cleaned_original)
             _log_task(
                 task_id,
                 "rewrite.step.finish",
@@ -790,7 +856,7 @@ async def _semantic_rewrite_step(content: str, detection_result: dict, model: st
                 "provider": rewrite_provider,
                 "model": provider_model,
                 "applied": applied,
-                "text": reduced_text if applied else clean_text(content),
+                "text": reduced_text if applied else cleaned_original,
                 "changes": _prefix_changes("深度重写", draft.get("changes", [])),
             }
         except Exception as exc:
@@ -808,14 +874,182 @@ async def _semantic_rewrite_step(content: str, detection_result: dict, model: st
         "provider": "fallback",
         "model": None,
         "applied": False,
-        "text": clean_text(content),
+        "text": cleaned_original,
         "changes": [],
     }
 
 
-async def _perturb_expression_step(original_text: str, current_text: str, detection_result: dict, model: str | None, api_source: str | None, task_id: str | None = None) -> dict:
-    """Step2：用配置的 Qwen 提供方 对改写稿做二次扰动，打散表达痕迹。"""
+def _build_chunk_rewrite_prompt(chunk: dict, detection_result: dict) -> str:
+    """构建单分块语义改写 Prompt，避免长文档重复拼接导致上下文溢出或输出截断。"""
+    genre = detection_result.get("analysis", {}).get("genre")
+    return (
+        f"文体: {genre}\n"
+        f"当前分块风险分: {chunk.get('ai_score')}（chunk_id={chunk.get('chunk_id')}）\n"
+        "请仅改写下方这一段内容，保持所有事实、数字、专有名词与前后语境一致，打破句长均匀感与模板化连接词。\n\n"
+        f"待改写片段:\n{chunk['text']}"
+    )
+
+
+async def _semantic_rewrite_step(content: str, detection_result: dict, model: str | None, api_source: str | None, task_id: str | None = None) -> dict:
+    """Step1：深度语义改写。短中篇整篇改写；长文档自动按高风险分块并发定向改写，防截断。"""
+    cleaned_original = clean_text(content)
+    chunks = detection_result.get("chunks") or []
+    valid_spans = (
+        len(chunks) > 1
+        and all(
+            isinstance(c.get("start"), int)
+            and isinstance(c.get("end"), int)
+            and cleaned_original[c["start"]:c["end"]] == c.get("text")
+            for c in chunks
+        )
+    )
+    if len(cleaned_original) <= REDUCE_CHUNKED_THRESHOLD or not valid_spans:
+        return await _semantic_rewrite_single(content, detection_result, model=model, api_source=api_source, task_id=task_id)
+
+    risk_chunks = sorted(
+        [c for c in chunks if c.get("ai_score", 0) >= 40],
+        key=lambda c: c.get("ai_score", 0),
+        reverse=True,
+    )[:8]
+    if not risk_chunks:
+        risk_chunks = [max(chunks, key=lambda c: c.get("ai_score", 0))]
+
+    gate = asyncio.Semaphore(min(4, len(risk_chunks)))
+
+    async def rewrite_one(chunk: dict) -> tuple[dict, dict]:
+        async with gate:
+            res = await _semantic_rewrite_single(
+                chunk["text"],
+                detection_result,
+                model=model,
+                api_source=api_source,
+                task_id=task_id,
+                prompt_override=_build_chunk_rewrite_prompt(chunk, detection_result),
+            )
+            return chunk, res
+
+    outcomes = await asyncio.gather(*(rewrite_one(chunk) for chunk in risk_chunks))
+    replacements: dict[int, str] = {}
+    all_changes: list[dict] = []
+    used_provider = "fallback"
+    used_model = None
+    for chunk, res in outcomes:
+        if res.get("applied"):
+            replacements[chunk["chunk_id"]] = res["text"]
+            all_changes.extend(res.get("changes", []))
+            used_provider = res.get("provider", used_provider)
+            used_model = res.get("model", used_model)
+
+    if not replacements:
+        return {
+            "name": "semantic_rewrite",
+            "provider": "fallback",
+            "model": None,
+            "applied": False,
+            "text": cleaned_original,
+            "changes": [],
+            "chunked": True,
+        }
+
+    # 按逆序偏移回填改写后的分块，低风险分块保持原样不动。
+    rebuilt = cleaned_original
+    modified_pairs: list[tuple[str, str]] = []
+    for chunk in sorted(chunks, key=lambda c: c["start"], reverse=True):
+        cid = chunk["chunk_id"]
+        if cid in replacements:
+            rebuilt = rebuilt[:chunk["start"]] + replacements[cid] + rebuilt[chunk["end"]:]
+            modified_pairs.append((chunk["text"], replacements[cid]))
+    rebuilt = clean_text(rebuilt)
+    return {
+        "name": "semantic_rewrite",
+        "provider": used_provider,
+        "model": used_model,
+        "applied": bool(rebuilt and rebuilt != cleaned_original),
+        "text": rebuilt,
+        "changes": all_changes[:8],
+        "chunked": True,
+        "chunk_replacements": replacements,
+        "chunks_snapshot": chunks,
+    }
+
+
+def _dynamic_rewrite_options(original_text: str, current_text: str) -> dict:
+    """按文本长度动态扩展上下文与输出上限，短文保持默认参数，长文防止静默截断。"""
+    est_predict = int(len(current_text) * 1.6) + 256
+    est_ctx = int((len(original_text) + len(current_text)) * 1.8) + 512
+    return {
+        "temperature": 0.45,
+        "num_ctx": max(OLLAMA_REWRITE_NUM_CTX, min(est_ctx, 32768)),
+        "num_predict": max(OLLAMA_REWRITE_NUM_PREDICT, min(est_predict, 16384)),
+    }
+
+
+async def _perturb_expression_step(
+    original_text: str,
+    current_text: str,
+    detection_result: dict,
+    model: str | None,
+    api_source: str | None,
+    task_id: str | None = None,
+    *,
+    semantic_step: dict | None = None,
+) -> dict:
+    """Step2：用配置的 Qwen 提供方对改写稿做二次扰动，长文按改写分块局部扰动防截断。"""
     perturb_model = _resolve_perturb_model(_normalize_api_source(api_source), model)
+
+    if semantic_step and semantic_step.get("chunked") and semantic_step.get("chunk_replacements"):
+        cleaned_original = clean_text(original_text)
+        chunks = semantic_step.get("chunks_snapshot") or []
+        replacements = dict(semantic_step["chunk_replacements"])
+        gate = asyncio.Semaphore(min(4, len(replacements)))
+
+        async def perturb_chunk(chunk: dict) -> tuple[int, str, bool]:
+            cid = chunk["chunk_id"]
+            draft_chunk = replacements[cid]
+            prompt = _build_perturb_prompt(chunk["text"], draft_chunk, detection_result)
+            async with gate:
+                try:
+                    rewritten = await generate_text(
+                        system_prompt=REDUCE_PERTURB_SYSTEM_PROMPT,
+                        user_prompt=prompt,
+                        model=perturb_model,
+                        options=_dynamic_rewrite_options(chunk["text"], draft_chunk),
+                        trace_label=f"{task_id or '-'}:rewrite:expression_perturb:chunk-{cid}",
+                    )
+                    candidate = clean_text(_strip_html(rewritten) or draft_chunk)
+                    if candidate and candidate != draft_chunk and _length_retained(draft_chunk, candidate):
+                        return cid, candidate, True
+                except Exception as exc:
+                    _log_task(task_id, "rewrite.step.failure", stage="expression_perturb",
+                              provider=SCAN_API_SOURCE, target_model=perturb_model, chunk_id=cid, error=exc)
+                return cid, draft_chunk, False
+
+        _log_task(task_id, "rewrite.step.start", stage="expression_perturb",
+                  provider=SCAN_API_SOURCE, target_model=perturb_model, chunked=True, chunks=len(replacements))
+        target_chunks = [c for c in chunks if c["chunk_id"] in replacements]
+        results = await asyncio.gather(*(perturb_chunk(c) for c in target_chunks))
+        any_applied = False
+        for cid, text_val, ok in results:
+            if ok:
+                replacements[cid] = text_val
+                any_applied = True
+        rebuilt = cleaned_original
+        for chunk in sorted(chunks, key=lambda c: c["start"], reverse=True):
+            cid = chunk["chunk_id"]
+            if cid in replacements:
+                rebuilt = rebuilt[:chunk["start"]] + replacements[cid] + rebuilt[chunk["end"]:]
+        rebuilt = clean_text(rebuilt)
+        applied = any_applied and rebuilt != current_text
+        _log_task(task_id, "rewrite.step.finish", stage="expression_perturb",
+                  provider=SCAN_API_SOURCE, target_model=perturb_model, applied=applied, chars=len(rebuilt))
+        changes = [{"original": current_text[:120], "revised": rebuilt[:120],
+                    "reason": "对高风险分块继续打散句长、段首和连接词节奏"}] if applied else []
+        return {
+            "name": "expression_perturb", "provider": SCAN_API_SOURCE, "model": perturb_model,
+            "applied": applied, "text": rebuilt if applied else current_text,
+            "changes": _prefix_changes("表达扰动", changes),
+        }
+
     prompt = _build_perturb_prompt(original_text, current_text, detection_result)
     try:
         _log_task(
@@ -829,14 +1063,12 @@ async def _perturb_expression_step(original_text: str, current_text: str, detect
             system_prompt=REDUCE_PERTURB_SYSTEM_PROMPT,
             user_prompt=prompt,
             model=perturb_model,
-            options={
-                "temperature": 0.45,
-                "num_ctx": OLLAMA_REWRITE_NUM_CTX,
-                "num_predict": OLLAMA_REWRITE_NUM_PREDICT,
-            },
+            options=_dynamic_rewrite_options(original_text, current_text),
             trace_label=f"{task_id or '-'}:rewrite:expression_perturb",
         )
         perturbed_text = clean_text(_strip_html(rewritten) or current_text)
+        if perturbed_text and not _length_retained(current_text, perturbed_text):
+            raise ValueError("表达扰动输出过短，疑似截断")
         applied = bool(perturbed_text and perturbed_text != current_text)
         _log_task(
             task_id,
@@ -915,6 +1147,7 @@ async def _rewrite_content(content: str, detection_result: dict, model: str | No
         model=model,
         api_source=api_source,
         task_id=task_id,
+        semantic_step=semantic_step,
     )
     if perturb_step.get("applied"):
         current_text = perturb_step["text"]
@@ -924,7 +1157,8 @@ async def _rewrite_content(content: str, detection_result: dict, model: str | No
         _log_task(task_id, "rewrite.step.skip", stage="expression_perturb", reason="no_text_change")
 
     _log_task(task_id, "rewrite.step.start", stage="rule_injection", provider="rules", target_model="deterministic")
-    rule_step = _rule_injection_step(content, current_text)
+    language = detection_result.get("analysis", {}).get("language")
+    rule_step = _rule_injection_step(content, current_text, language=language)
     if rule_step.get("applied"):
         current_text = rule_step["text"]
         aggregated_changes.extend(rule_step.get("changes", []))
@@ -1075,26 +1309,40 @@ async def run_check(
             enriched_chunks[index] = await process_chunk(chunk)
 
     workers = [asyncio.create_task(chunk_worker()) for _ in range(parallelism)]
+    # 原文概率测量只依赖清洗后全文，可与分块判别并发执行以隐藏端到端延迟。
+    prob_task = (
+        asyncio.create_task(measure_probability(cleaned, task_id=task_id))
+        if PROBABILITY_PARALLEL_WITH_CHUNKS
+        else None
+    )
     try:
         await asyncio.gather(*workers)
     except BaseException:
-        # Drain all workers before reporting detection failure or cancellation.
+        # Drain all workers and concurrent probability task before reporting failure or cancellation.
         for worker in workers:
             worker.cancel()
-        await asyncio.gather(*workers, return_exceptions=True)
+        if prob_task is not None:
+            prob_task.cancel()
+        pending = [*workers, *([prob_task] if prob_task is not None else [])]
+        await asyncio.gather(*pending, return_exceptions=True)
         raise
 
     # Step 3: 将分块结果聚合为文档级结论
     result = aggregate_document(enriched_chunks, genre, doc_features)
     # Score the cleaned whole document once, retaining context across text chunks.
-    # Raw PPL has no calibrated mapping to authorship: expose it as a measurement.
-    probability = await measure_probability(cleaned, task_id=task_id)
+    # Raw PPL has no calibrated mapping to authorship unless a fitted calibration model is enabled.
+    probability = await prob_task if prob_task is not None else await measure_probability(cleaned, task_id=task_id)
     result["probability"] = probability
     if probability["status"] == "measured":
         result["metrics"]["perplexity"] = probability["perplexity"]
         result["metrics"]["nll"] = probability["nll"]
+        if probability.get("binoculars_score") is not None:
+            result["metrics"]["binoculars"] = probability["binoculars_score"]
     elif probability["status"] == "unavailable":
         result["warnings"] = sorted(set(result["warnings"] + ["probability_unavailable"]))
+
+    # 若配置了离线训练校准模型，在聚合与实测概率就绪后执行有监督校准融合；默认未配置时保持原样。
+    result = apply_document_calibration(result, probability)
     _log_task(
         task_id,
         "scan.aggregate.finish",
@@ -1104,11 +1352,12 @@ async def run_check(
         ai_probability=result.get("ai_probability"),
         confidence=result.get("confidence"),
         label=result.get("label"),
+        calibrated=result.get("calibrated", False),
     )
     result["engine"] = {
         "checker": f"hybrid-{SCAN_API_SOURCE}",
         "version": ENGINE_VERSION,
-        "score_semantics": "uncalibrated_risk_score",
+        "score_semantics": result.get("score_semantics", "uncalibrated_risk_score"),
         "requested_api_source": requested_api_source,
         "requested_model": model,
         "scan_api_source": SCAN_API_SOURCE,
@@ -1200,23 +1449,28 @@ async def run_reduce(
     )
     # Step 2: 根据检测结果生成改写文本
     rewrite_result = await _rewrite_content(content, original_result, model=model, api_source=api_source, task_id=task_id)
-    # Step 3: 清洗改写文本，回退到原文防止改写结果为空
+    # Step 3: 清洗改写文本；若语义改写未产生有效变更，跳过冗余二次复检，直接复用原文检测结果以节省成本与延迟
+    cleaned_original = clean_text(content)
     reduced_text = clean_text(rewrite_result.get("reduced") or content)
-    _log_task(task_id, "reduce.post_rewrite", rewrite=rewrite_result.get("rewrite"), reduced_chars=len(reduced_text))
-    reduced_result = await run_check(
-        content=reduced_text,
-        model=model,
-        api_source=api_source,
-        plan=plan,
-        can_remote_review=can_remote_review,
-        task_id=task_id,
-        scan_phase="reduced_scan",
-    )
+    rewrite_succeeded = bool(rewrite_result.get("rewrite", True)) and reduced_text != cleaned_original
+    _log_task(task_id, "reduce.post_rewrite", rewrite=rewrite_succeeded, reduced_chars=len(reduced_text))
+    if rewrite_succeeded:
+        reduced_result = await run_check(
+            content=reduced_text,
+            model=model,
+            api_source=api_source,
+            plan=plan,
+            can_remote_review=can_remote_review,
+            task_id=task_id,
+            scan_phase="reduced_scan",
+        )
+    else:
+        _log_task(task_id, "reduce.rescan.skip", reason="no_effective_rewrite")
+        reduced_result = original_result
 
     # Step 4: 计算改写前后概率差异和质量综合得分
     before = float(original_result["ai_probability"])
     after = float(reduced_result["ai_probability"])
-    rewrite_succeeded = bool(rewrite_result.get("rewrite", True))
     quality = rewrite_result.get("quality_score", 55.0) if not rewrite_succeeded else _quality_score(content, reduced_text, before, after)
     _log_task(
         task_id,
@@ -1229,7 +1483,7 @@ async def run_reduce(
 
     if rewrite_succeeded and after >= before:
         _log_task(task_id, "reduce.guard.rollback", reason="probability_not_improved", before=f"{before:.2f}", after=f"{after:.2f}")
-        reduced_text = clean_text(content)
+        reduced_text = cleaned_original
         after = before
         rewrite_succeeded = False
         quality = 55.0
@@ -1243,8 +1497,8 @@ async def run_reduce(
         "rewrite": rewrite_succeeded,
         "ai_probability": f"{before:.2f}",
         "ai_reduced_probability": f"{after:.2f}",
-        "score_semantics": "uncalibrated_risk_score",
-        "calibrated": False,
+        "score_semantics": original_result.get("score_semantics", "uncalibrated_risk_score"),
+        "calibrated": bool(original_result.get("calibrated", False)),
         "detection_status_before": original_result.get("assessment_status"),
         "detection_status_after": (reduced_result if rewrite_succeeded else original_result).get("assessment_status"),
         "quality_score": quality,

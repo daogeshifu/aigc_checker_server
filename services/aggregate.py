@@ -9,6 +9,7 @@ from services.calibration import calibrate_chunk_score, calibrate_document_score
 QWEN_SCORE_WEIGHT = float(os.getenv("QWEN_SCORE_WEIGHT", "0.70"))
 if not 0 <= QWEN_SCORE_WEIGHT <= 1:
     raise ValueError("QWEN_SCORE_WEIGHT must be between 0 and 1")
+DETECTOR_DISAGREEMENT_THRESHOLD = float(os.getenv("DETECTOR_DISAGREEMENT_THRESHOLD", "45"))
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -34,49 +35,58 @@ def _confidence_label(confidence: float) -> str:
     return "low"
 
 
-def _feature_score(features: dict) -> float:
-    """基于统计特征计算 AI 风格风险分（0-100）。
+def _infer_feature_language(features: dict) -> str:
+    language = features.get("language")
+    if language in {"en", "zh", "mixed"}:
+        return language
+    # 兼容不含 language 字段的历史评测 JSONL：英文通常标点密度更低且句长字符数更高。
+    if features.get("punctuation_density", 0.0) < 0.055 and features.get("sentence_length_std", 0.0) > 20:
+        return "en"
+    return "zh"
 
-    各信号含义：
-    - uniformity：句长均匀程度（高 → 偏 AI）
-    - repeat_signal：n-gram 重复率（高 → 偏 AI）
-    - lexical_signal：词汇多样性低（高 → 偏 AI）
-    - connector_signal：连接词密度过高（高 → 偏 AI）
-    - punctuation_signal：标点密度异常低（高 → 偏 AI）
-    - paragraph_signal：段落长度方差小（高 → 偏 AI）
+
+def _feature_score(features: dict) -> float:
+    """基于语言感知统计特征计算 AI 风格风险分（0-100）。
+
+    针对中英文句长标尺、连接词密度、标点密度与词汇多样性分别归一化，
+    避免旧版硬编码阈值把 AI 分数压缩在 15–40 区间而引发量纲错配。
     """
+    language = _infer_feature_language(features)
     burstiness = features.get("burstiness", 0.0)
     sentence_std = features.get("sentence_length_std", 0.0)
-    lexical = features.get("lexical_diversity", 0.0)
+    # 优先使用长度无关的滑动窗口词汇多样性 MATTR；兼容无 mattr 字段的历史特征。
+    lexical = features.get("mattr") if features.get("mattr") is not None else features.get("lexical_diversity", 0.0)
     repeated = features.get("repeated_ngram_ratio", 0.0)
     connectors = features.get("connector_density", 0.0)
     punctuation = features.get("punctuation_density", 0.0)
     paragraph_var = features.get("paragraph_length_variance", 0.0)
 
-    # burstiness 和 sentence_std 越小，说明句长越均匀，偏 AI 风格
-    uniformity = _clamp((1 - burstiness / 0.55) * 0.6 + (1 - sentence_std / 18) * 0.4, 0, 1)
-    # 词汇多样性低于 0.62 时信号增强（AI 倾向于重复用词）
-    lexical_signal = _clamp((0.62 - lexical) / 0.24, 0, 1)
-    repeat_signal = _clamp(repeated / 0.08, 0, 1)
-    connector_signal = _clamp((connectors - 0.03) / 0.08, 0, 1)
-    punctuation_signal = _clamp((0.05 - punctuation) / 0.04, 0, 1)
-    paragraph_signal = _clamp(1 - paragraph_var / 4500, 0, 1)
+    if language == "en":
+        uniformity = _clamp((1 - burstiness / 0.50) * 0.6 + (1 - sentence_std / 60.0) * 0.4, 0, 1)
+        lexical_signal = _clamp((0.78 - lexical) / 0.30, 0, 1)
+        repeat_signal = _clamp(repeated / 0.05, 0, 1)
+        connector_signal = _clamp(connectors / 0.015, 0, 1)
+        punctuation_signal = _clamp((0.048 - punctuation) / 0.036, 0, 1)
+        paragraph_signal = _clamp(1 - paragraph_var / 6000.0, 0, 1)
+        weights = (0.26, 0.22, 0.22, 0.10, 0.12, 0.08)
+    else:
+        uniformity = _clamp((1 - burstiness / 0.55) * 0.55 + (1 - sentence_std / 24.0) * 0.45, 0, 1)
+        lexical_signal = _clamp((0.80 - lexical) / 0.34, 0, 1)
+        repeat_signal = _clamp(repeated / 0.12, 0, 1)
+        connector_signal = _clamp(connectors / 0.025, 0, 1)
+        punctuation_signal = _clamp((0.125 - punctuation) / 0.075, 0, 1)
+        paragraph_signal = _clamp(1 - paragraph_var / 2500.0, 0, 1)
+        # 中文短文/问答中词汇多样性与 4-gram 重复区分度显著高于句长波动。
+        weights = (0.14, 0.28, 0.30, 0.10, 0.12, 0.06)
+
     # One sentence/paragraph cannot establish uniformity: use a neutral signal.
     if features.get("sentence_count", 0) < 2:
         uniformity = 0.5
     if features.get("paragraph_count", 0) < 2:
         paragraph_signal = 0.5
 
-    score = 100 * (
-        0.28 * uniformity
-        + 0.18 * repeat_signal
-        + 0.16 * lexical_signal
-        + 0.12 * connector_signal
-        + 0.08 * punctuation_signal
-        + 0.08 * paragraph_signal
-    ) / 0.90
-
-    return score
+    signals = (uniformity, repeat_signal, lexical_signal, connector_signal, punctuation_signal, paragraph_signal)
+    return 100.0 * sum(w * s for w, s in zip(weights, signals)) / sum(weights)
 
 
 def _style_score(qwen_result: dict) -> float:
@@ -154,9 +164,12 @@ def score_chunk(features: dict, qwen_result: dict, genre: str, *, qwen_weight: f
     raw_confidence = float(qwen_result.get("confidence", 0.0))
     confidence = min(raw_confidence, 0.38 if heuristic else 1.0) * confidence_scale
     warnings = []
+    # 仅当模型分与特征分呈现明显跨方向/超阈冲突时才判定分歧；避免温和特征分压制高置信度模型判断。
+    opposed_directions = (qwen_score >= 65 and feature_score <= 30) or (qwen_score <= 30 and feature_score >= 65)
+    severe_disagreement = disagreement >= DETECTOR_DISAGREEMENT_THRESHOLD and (opposed_directions or raw_confidence < 0.85)
     if heuristic:
         warnings.append(judge_mode)
-    elif qwen_weight < 1 and disagreement >= 35:
+    elif qwen_weight < 1 and severe_disagreement:
         confidence = min(confidence, 0.44)
         warnings.append("detector_disagreement")
     if features.get("char_count", 0) < 120:
@@ -194,10 +207,12 @@ def document_assessment(chunks: list[dict], genre: str, doc_features: dict) -> t
     weighted_score = sum(c["ai_score"] * w for c, w in zip(chunks, weights)) / total_weight
     avg_confidence = sum(c.get("confidence", 0.0) * w for c, w in zip(chunks, weights)) / total_weight
     heuristic_weight = sum(w for c, w in zip(chunks, weights) if c.get("judge_mode") != "qwen")
+    disagreement_weight = sum(w for c, w in zip(chunks, weights) if "detector_disagreement" in c.get("warnings", []))
     warnings = sorted({warning for chunk in chunks for warning in chunk.get("warnings", [])})
     if heuristic_weight:
         warnings.append("partial_heuristic" if heuristic_weight < total_weight else "statistics_only")
-    if heuristic_weight / total_weight >= 0.5 or "detector_disagreement" in warnings or total_chars < 120:
+    # 避免长文档中极少数噪音分块的分歧把整篇文档压成证据不足；冲突字符占比达到 30% 时触发文档级降级。
+    if heuristic_weight / total_weight >= 0.5 or disagreement_weight / total_weight >= 0.30 or total_chars < 120:
         avg_confidence = min(avg_confidence, 0.44)
     return _clamp(calibrate_document_score(weighted_score, genre, doc_features), 0, 100), _confidence_label(avg_confidence), warnings
 

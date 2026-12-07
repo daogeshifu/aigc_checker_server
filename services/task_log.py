@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import sqlite3
 import threading
@@ -17,6 +18,10 @@ TASK_LOG_MAX_RECORDS = max(20, int(os.getenv("TASK_LOG_MAX_RECORDS", "200")))
 
 _LOCK = threading.RLock()
 _INITIALIZED = False
+_CONN: sqlite3.Connection | None = None
+_CONN_PATH: Path | None = None
+_EVENT_QUEUE: queue.Queue = queue.Queue()
+_WRITER_THREAD: threading.Thread | None = None
 _SENSITIVE_KEYS = {
     "content",
     "text",
@@ -40,65 +45,180 @@ def _iso(value: datetime | None = None) -> str:
     return (value or _now()).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _connect() -> sqlite3.Connection:
-    TASK_LOG_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(TASK_LOG_DB_PATH, timeout=5)
+def _open_connection(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db_path, timeout=5, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=5000")
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA synchronous=NORMAL")
     return connection
 
 
+def _ensure_schema(connection: sqlite3.Connection) -> None:
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS tasks (
+            task_id TEXT PRIMARY KEY,
+            client_id TEXT NOT NULL DEFAULT 'unknown',
+            task_type TEXT NOT NULL,
+            source TEXT NOT NULL,
+            status TEXT NOT NULL,
+            plan TEXT NOT NULL,
+            requested_api_source TEXT,
+            requested_model TEXT,
+            char_count INTEGER NOT NULL DEFAULT 0,
+            result_summary TEXT,
+            error_code TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            duration_ms INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS task_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            step TEXT NOT NULL,
+            status TEXT NOT NULL,
+            details TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            elapsed_ms INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id) ON DELETE CASCADE,
+            UNIQUE(task_id, sequence)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tasks_created_at
+            ON tasks(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence
+            ON task_events(task_id, sequence);
+        """
+    )
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+    if "client_id" not in columns:
+        connection.execute("ALTER TABLE tasks ADD COLUMN client_id TEXT NOT NULL DEFAULT 'unknown'")
+
+
+def _get_connection() -> sqlite3.Connection:
+    """复用持久 SQLite WAL 连接，路径切换或重置时自动平滑重连。"""
+    global _INITIALIZED, _CONN, _CONN_PATH
+    target_path = Path(TASK_LOG_DB_PATH)
+    with _LOCK:
+        if _CONN is not None and (_CONN_PATH != target_path or not _INITIALIZED):
+            try:
+                _CONN.close()
+            except Exception:
+                pass
+            _CONN = None
+            _CONN_PATH = None
+        if _CONN is None:
+            _CONN = _open_connection(target_path)
+            _CONN_PATH = target_path
+            _ensure_schema(_CONN)
+            _INITIALIZED = True
+        elif not _INITIALIZED:
+            _ensure_schema(_CONN)
+            _INITIALIZED = True
+        return _CONN
+
+
 def _initialize() -> None:
-    global _INITIALIZED
-    if _INITIALIZED:
+    _get_connection()
+
+
+def _write_events_batch(batch: list[tuple[Path, str, str, str | None, dict[str, Any], datetime]]) -> None:
+    with _LOCK:
+        current_target = Path(TASK_LOG_DB_PATH)
+        relevant = [item for item in batch if item[0] == current_target]
+        if not relevant:
+            return
+        connection = _get_connection()
+        with connection:
+            for _, task_id, step, status, safe_details, now in relevant:
+                task = connection.execute(
+                    "SELECT created_at FROM tasks WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()
+                if not task:
+                    continue
+                created_at = datetime.fromisoformat(task["created_at"].replace("Z", "+00:00"))
+                elapsed_ms = max(0, int((now - created_at).total_seconds() * 1000))
+                sequence = connection.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()[0]
+                connection.execute(
+                    """
+                    INSERT INTO task_events (
+                        task_id, sequence, step, status, details, created_at, elapsed_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        task_id,
+                        sequence,
+                        step,
+                        _event_status(step, status),
+                        json.dumps(safe_details, ensure_ascii=False, separators=(",", ":")),
+                        _iso(now),
+                        elapsed_ms,
+                    ),
+                )
+                connection.execute(
+                    "UPDATE tasks SET updated_at = ? WHERE task_id = ?",
+                    (_iso(now), task_id),
+                )
+
+
+def _writer_loop() -> None:
+    while True:
+        first = _EVENT_QUEUE.get()
+        batch = [first]
+        try:
+            while len(batch) < 32:
+                try:
+                    batch.append(_EVENT_QUEUE.get_nowait())
+                except queue.Empty:
+                    break
+            try:
+                _write_events_batch(batch)
+            except Exception:
+                # Never kill the background writer on transient SQLite errors.
+                pass
+        finally:
+            for _ in batch:
+                _EVENT_QUEUE.task_done()
+
+
+def _ensure_writer() -> None:
+    global _WRITER_THREAD
+    if _WRITER_THREAD is not None and _WRITER_THREAD.is_alive():
         return
     with _LOCK:
-        if _INITIALIZED:
-            return
-        with _connect() as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS tasks (
-                    task_id TEXT PRIMARY KEY,
-                    client_id TEXT NOT NULL DEFAULT 'unknown',
-                    task_type TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    plan TEXT NOT NULL,
-                    requested_api_source TEXT,
-                    requested_model TEXT,
-                    char_count INTEGER NOT NULL DEFAULT 0,
-                    result_summary TEXT,
-                    error_code TEXT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    duration_ms INTEGER
-                );
+        if _WRITER_THREAD is None or not _WRITER_THREAD.is_alive():
+            _WRITER_THREAD = threading.Thread(target=_writer_loop, name="task-log-writer", daemon=True)
+            _WRITER_THREAD.start()
 
-                CREATE TABLE IF NOT EXISTS task_events (
-                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    task_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    step TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    details TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    elapsed_ms INTEGER NOT NULL DEFAULT 0,
-                    FOREIGN KEY(task_id) REFERENCES tasks(task_id) ON DELETE CASCADE,
-                    UNIQUE(task_id, sequence)
-                );
 
-                CREATE INDEX IF NOT EXISTS idx_tasks_created_at
-                    ON tasks(created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence
-                    ON task_events(task_id, sequence);
-                """
-            )
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
-            if "client_id" not in columns:
-                connection.execute("ALTER TABLE tasks ADD COLUMN client_id TEXT NOT NULL DEFAULT 'unknown'")
-        _INITIALIZED = True
+def flush_task_logs() -> None:
+    """等待后台事件队列落盘，确保查询和终态更新强一致。"""
+    if _WRITER_THREAD is not None and _WRITER_THREAD.is_alive():
+        _EVENT_QUEUE.join()
+
+
+def close_task_log() -> None:
+    """应用关闭时刷盘并关闭持久数据库连接。"""
+    global _CONN, _CONN_PATH, _INITIALIZED
+    flush_task_logs()
+    with _LOCK:
+        if _CONN is not None:
+            try:
+                _CONN.close()
+            except Exception:
+                pass
+        _CONN = None
+        _CONN_PATH = None
+        _INITIALIZED = False
 
 
 def _safe_value(key: str, value: Any) -> Any:
@@ -147,42 +267,44 @@ def start_task(
     requested_model: str | None,
     char_count: int,
 ) -> None:
-    _initialize()
+    flush_task_logs()
     now = _iso()
     normalized_source = source if source in {"demo", "test", "api"} else "api"
-    with _LOCK, _connect() as connection:
-        connection.execute(
-            """
-            INSERT INTO tasks (
-                task_id, client_id, task_type, source, status, plan,
-                requested_api_source, requested_model, char_count,
-                result_summary, error_code, created_at, updated_at, duration_ms
-            ) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, NULL, NULL, ?, ?, NULL)
-            """,
-            (
-                task_id,
-                client_id,
-                task_type,
-                normalized_source,
-                plan,
-                _safe_value("requested_api_source", requested_api_source),
-                _safe_value("requested_model", requested_model),
-                char_count,
-                now,
-                now,
-            ),
-        )
-        connection.execute(
-            """
-            DELETE FROM tasks
-            WHERE task_id IN (
-                SELECT task_id FROM tasks
-                ORDER BY created_at DESC
-                LIMIT -1 OFFSET ?
+    with _LOCK:
+        connection = _get_connection()
+        with connection:
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    task_id, client_id, task_type, source, status, plan,
+                    requested_api_source, requested_model, char_count,
+                    result_summary, error_code, created_at, updated_at, duration_ms
+                ) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, NULL, NULL, ?, ?, NULL)
+                """,
+                (
+                    task_id,
+                    client_id,
+                    task_type,
+                    normalized_source,
+                    plan,
+                    _safe_value("requested_api_source", requested_api_source),
+                    _safe_value("requested_model", requested_model),
+                    char_count,
+                    now,
+                    now,
+                ),
             )
-            """,
-            (TASK_LOG_MAX_RECORDS,),
-        )
+            connection.execute(
+                """
+                DELETE FROM tasks
+                WHERE task_id IN (
+                    SELECT task_id FROM tasks
+                    ORDER BY created_at DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (TASK_LOG_MAX_RECORDS,),
+            )
 
 
 def record_task_event(
@@ -192,43 +314,11 @@ def record_task_event(
     status: str | None = None,
     details: dict[str, Any] | None = None,
 ) -> None:
+    """非阻塞入队写入脱敏事件，不阻塞 FastAPI 异步事件循环；读取或结束任务前自动刷盘。"""
     if not task_id:
         return
-    _initialize()
-    now = _now()
-    with _LOCK, _connect() as connection:
-        task = connection.execute(
-            "SELECT created_at FROM tasks WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
-        if not task:
-            return
-        created_at = datetime.fromisoformat(task["created_at"].replace("Z", "+00:00"))
-        elapsed_ms = max(0, int((now - created_at).total_seconds() * 1000))
-        sequence = connection.execute(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()[0]
-        connection.execute(
-            """
-            INSERT INTO task_events (
-                task_id, sequence, step, status, details, created_at, elapsed_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                task_id,
-                sequence,
-                step,
-                _event_status(step, status),
-                json.dumps(_safe_details(details), ensure_ascii=False, separators=(",", ":")),
-                _iso(now),
-                elapsed_ms,
-            ),
-        )
-        connection.execute(
-            "UPDATE tasks SET updated_at = ? WHERE task_id = ?",
-            (_iso(now), task_id),
-        )
+    _ensure_writer()
+    _EVENT_QUEUE.put((Path(TASK_LOG_DB_PATH), task_id, step, status, _safe_details(details), _now()))
 
 
 def finish_task(task_id: str, result_summary: dict[str, Any]) -> None:
@@ -246,34 +336,36 @@ def _finish_task(
     result_summary: dict[str, Any] | None,
     error_code: str | None,
 ) -> None:
-    _initialize()
+    flush_task_logs()
     now = _now()
-    with _LOCK, _connect() as connection:
-        task = connection.execute(
-            "SELECT created_at FROM tasks WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
-        if not task:
-            return
-        created_at = datetime.fromisoformat(task["created_at"].replace("Z", "+00:00"))
-        duration_ms = max(0, int((now - created_at).total_seconds() * 1000))
-        connection.execute(
-            """
-            UPDATE tasks
-            SET status = ?, result_summary = ?, error_code = ?, updated_at = ?, duration_ms = ?
-            WHERE task_id = ?
-            """,
-            (
-                status,
-                json.dumps(_safe_details(result_summary), ensure_ascii=False, separators=(",", ":"))
-                if result_summary is not None
-                else None,
-                error_code,
-                _iso(now),
-                duration_ms,
-                task_id,
-            ),
-        )
+    with _LOCK:
+        connection = _get_connection()
+        with connection:
+            task = connection.execute(
+                "SELECT created_at FROM tasks WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                return
+            created_at = datetime.fromisoformat(task["created_at"].replace("Z", "+00:00"))
+            duration_ms = max(0, int((now - created_at).total_seconds() * 1000))
+            connection.execute(
+                """
+                UPDATE tasks
+                SET status = ?, result_summary = ?, error_code = ?, updated_at = ?, duration_ms = ?
+                WHERE task_id = ?
+                """,
+                (
+                    status,
+                    json.dumps(_safe_details(result_summary), ensure_ascii=False, separators=(",", ":"))
+                    if result_summary is not None
+                    else None,
+                    error_code,
+                    _iso(now),
+                    duration_ms,
+                    task_id,
+                ),
+            )
 
 
 def _task_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -312,7 +404,9 @@ def query_tasks(
         clauses.append("instr(lower(task_id), lower(?)) > 0")
         params.append(search)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
-    with _LOCK, _connect() as connection:
+    flush_task_logs()
+    with _LOCK:
+        connection = _get_connection()
         total = connection.execute("SELECT COUNT(*) FROM tasks" + where, params).fetchone()[0]
         rows = connection.execute(
             "SELECT * FROM tasks" + where + " ORDER BY created_at DESC, task_id DESC LIMIT ? OFFSET ?",
@@ -477,8 +571,9 @@ def _execution_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def get_task(task_id: str, client_id: str | None) -> dict[str, Any] | None:
-    _initialize()
-    with _LOCK, _connect() as connection:
+    flush_task_logs()
+    with _LOCK:
+        connection = _get_connection()
         if client_id is None:
             task = connection.execute(
                 "SELECT * FROM tasks WHERE task_id = ?",

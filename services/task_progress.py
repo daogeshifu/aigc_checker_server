@@ -48,9 +48,12 @@ def task_progress(task: dict[str, Any]) -> dict[str, Any]:
             percent = 15 + 55 * min(completed, total) // total if total else 15
             milestone = ("detecting", percent, f"正在分析{subject}（已完成 {completed}/{total} 个分块）")
         elif step == "scan.probability.start":
-            milestone = ("probability", 72, f"正在测量{subject}概率指标")
+            # 若原文概率与分块判别并行运行且分块尚未全部完成，避免过早把进度跳到 72% 覆盖分块进度。
+            if counts["total"] == 0 or len(counts["completed"]) >= counts["total"]:
+                milestone = ("probability", 72, f"正在测量{subject}概率指标")
         elif step in {"scan.probability.finish", "scan.probability.failure", "scan.aggregate.finish"}:
-            milestone = ("aggregating", 85, f"正在汇总{subject}检测结果")
+            if step == "scan.aggregate.finish" or counts["total"] == 0 or len(counts["completed"]) >= counts["total"]:
+                milestone = ("aggregating", 85, f"正在汇总{subject}检测结果")
         elif step == "review.trigger" or (step == "review.decision" and details.get("trigger")):
             milestone = ("reviewing", 88, f"正在复核{subject}检测结果")
         elif step in {"review.merge", "review.skip"}:
@@ -82,6 +85,8 @@ def task_progress(task: dict[str, Any]) -> dict[str, Any]:
             advance("rewriting", 66, "改写未生成有效变更，准备复检原文")
         elif step == "reduce.post_rewrite":
             advance("preprocessing", 68, "正在准备改写后文本复检", "reduced_scan")
+        elif step == "reduce.rescan.skip":
+            advance("evaluating", 94, "改写未生成有效新稿，正在复用原文检测结果")
         elif step in {"reduce.quality.calculate", "reduce.guard.rollback"}:
             advance("evaluating", 96, "正在评估改写质量" if step == "reduce.quality.calculate"
                     else "改写未降低风险分，正在保留原文")
